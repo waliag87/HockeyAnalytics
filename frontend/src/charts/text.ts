@@ -2,7 +2,7 @@
  * SVG text does not wrap, so charts estimate widths from average glyph widths.
  * The factors are measured averages for the two typefaces (em per character).
  */
-export const GLYPH = { display: 0.47, body: 0.56 } as const;
+export const GLYPH = { display: 0.47, body: 0.52 } as const;
 
 export function textWidth(
   text: string,

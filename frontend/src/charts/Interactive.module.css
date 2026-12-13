@@ -51,3 +51,8 @@
   color: var(--ink-2);
   font-size: var(--t-sm);
 }
+
+/* Each term and its value form one row of the tooltip's two-column grid. */
+.pair {
+  display: contents;
+}

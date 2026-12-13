@@ -7,7 +7,7 @@ export interface User {
   createdAt: string;
 }
 
-export type ChartKind = 'card' | 'compare' | 'scatter' | 'leaderboard';
+export type ChartKind = 'card' | 'compare' | 'scatter' | 'leaderboard' | 'builder';
 
 export interface SavedChart {
   id: number;
@@ -35,7 +35,8 @@ export const chartsKey = ['charts'] as const;
 
 /** Where a saved chart opens. */
 export function chartPath(chart: Pick<SavedChart, 'kind' | 'query'>): string {
-  return `/studio/${chart.kind}${chart.query ? `?${chart.query}` : ''}`;
+  const base = chart.kind === 'builder' ? '/make' : `/studio/${chart.kind}`;
+  return `${base}${chart.query ? `?${chart.query}` : ''}`;
 }
 
 /**

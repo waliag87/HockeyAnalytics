@@ -145,9 +145,16 @@
 }
 
 .pictogram {
-  width: 6rem;
-  height: 3.5rem;
+  display: block;
+  width: 5rem;
   margin-bottom: var(--s-2);
+  color: var(--ink);
+}
+
+.pictogram svg {
+  display: block;
+  width: 100%;
+  height: auto;
 }
 
 .tileTitle {

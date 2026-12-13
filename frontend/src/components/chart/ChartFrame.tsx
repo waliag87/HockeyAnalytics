@@ -1,4 +1,12 @@
-import { useId, useRef, useState, type ReactNode } from 'react';
+import {
+  useId,
+  useRef,
+  useState,
+  type FocusEvent,
+  type KeyboardEvent,
+  type ReactNode,
+} from 'react';
+import { flushSync } from 'react-dom';
 import { Link, useLocation } from 'react-router';
 import { useSaveChart, useSession, type ChartKind } from '../../api/account';
 import { errorMessage } from '../forms/errorMessage';
@@ -10,18 +18,28 @@ import {
   serializeSvg,
   slugify,
   svgToPng,
+  tableToCsv,
 } from '../../lib/exportChart';
 import styles from './ChartFrame.module.css';
 
 interface Props {
   /** Names downloaded files, and is the suggested name when the chart is saved. */
   title: string;
-  /** The studio the chart belongs to, so a saved chart reopens in it. */
+  /** The tool the chart belongs to, so a saved chart reopens in it. */
   kind: ChartKind;
-  /** Renders the chart at the measured width. */
+  /** Renders the chart at the layout width. */
   children: (width: number) => ReactNode;
   table: ReactNode;
   busy: boolean;
+  /**
+   * A fixed layout width (an artboard): the chart is laid out at this width and
+   * scaled to fit, so the preview is exactly the export. Omit to fit the screen.
+   */
+  layoutWidth?: number | undefined;
+  /** PNG width in pixels. Defaults to at least 1600. */
+  exportWidth?: number | undefined;
+  /** Extra controls for the toolbar, such as the artboard size. */
+  tools?: ReactNode;
 }
 
 function DownloadIcon() {
@@ -116,7 +134,7 @@ function SaveChart({
         }
       >
         <SaveIcon />
-        Save to My charts
+        Save
       </button>
       {savedQuery === query && (
         <Link className={styles.textLink} to="/my-charts">
@@ -127,45 +145,78 @@ function SaveChart({
   );
 }
 
+type Tab = 'chart' | 'data';
+
 /**
- * Wraps a chart with its export actions and its data table. The chart's SVG is the
- * export: what you see is exactly what you download.
+ * Wraps a chart with its toolbar (chart and data tabs, save, share, download) and its
+ * data table. The chart's SVG is the export: what you see is exactly what you download.
  */
-export function ChartFrame({ title, kind, children, table, busy }: Props) {
-  const [canvasRef, width] = useElementWidth<HTMLDivElement>();
+export function ChartFrame({
+  title,
+  kind,
+  children,
+  table,
+  busy,
+  layoutWidth,
+  exportWidth,
+  tools,
+}: Props) {
+  const [canvasRef, measured] = useElementWidth<HTMLDivElement>();
+  // A fixed artboard much wider than the screen would shrink to unreadable type, so
+  // small screens preview at their own width; exports still use the artboard layout,
+  // drawn off screen for the moment of the export.
+  const fitted = layoutWidth !== undefined && measured < layoutWidth * 0.7;
+  const width = fitted ? measured : (layoutWidth ?? measured);
+  const [exportLayout, setExportLayout] = useState(false);
+  const exportRef = useRef<HTMLDivElement>(null);
   const [message, setMessage] = useState('');
   const [exporting, setExporting] = useState(false);
-  const [showTable, setShowTable] = useState(false);
-  const tableId = useId();
-  const svgRef = useRef<SVGSVGElement | null>(null);
+  const [tab, setTab] = useState<Tab>('chart');
+  const [menuOpen, setMenuOpen] = useState(false);
+  const id = useId();
+  const tableRef = useRef<HTMLDivElement>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
+  const tabRefs = useRef<Record<Tab, HTMLButtonElement | null>>({ chart: null, data: null });
 
-  const chartSvg = () => {
-    svgRef.current = canvasRef.current?.querySelector('svg[data-chart]') ?? null;
-    return svgRef.current;
+  const chartSvg = (): SVGSVGElement | null => {
+    if (!fitted) return canvasRef.current?.querySelector<SVGSVGElement>('svg[data-chart]') ?? null;
+    flushSync(() => setExportLayout(true));
+    return exportRef.current?.querySelector<SVGSVGElement>('svg[data-chart]') ?? null;
   };
 
-  const exportAs = async (format: 'png' | 'svg') => {
+  const exportAs = async (format: 'png' | 'svg' | 'csv') => {
+    setMenuOpen(false);
+    const name = slugify(title);
+    if (format === 'csv') {
+      const element = tableRef.current?.querySelector('table');
+      if (!element) return;
+      downloadBlob(new Blob([tableToCsv(element)], { type: 'text/csv' }), `${name}.csv`);
+      setMessage(`Downloaded ${name}.csv.`);
+      return;
+    }
     const svg = chartSvg();
     if (!svg) return;
     setExporting(true);
     setMessage(format === 'png' ? 'Preparing image…' : 'Preparing SVG…');
     try {
       const text = serializeSvg(svg, await embeddedFontCss());
-      const name = slugify(title);
       if (format === 'svg') {
         downloadBlob(new Blob([text], { type: 'image/svg+xml' }), `${name}.svg`);
+        setMessage(`Downloaded ${name}.svg.`);
       } else {
         const [, , w = '0', h = '0'] = (svg.getAttribute('viewBox') ?? '').split(' ');
-        const scale = exportScale(Number(w));
-        downloadBlob(await svgToPng(text, Number(w), Number(h), scale), `${name}.png`);
+        const scale = exportWidth ? exportWidth / Number(w) : exportScale(Number(w));
+        const px = `${Math.round(Number(w) * scale)}x${Math.round(Number(h) * scale)}`;
+        downloadBlob(await svgToPng(text, Number(w), Number(h), scale), `${name}-${px}.png`);
+        setMessage(`Downloaded ${name}-${px}.png.`);
       }
-      setMessage(`Downloaded ${name}.${format}.`);
     } catch (error) {
       setMessage(
         `Could not create the ${format.toUpperCase()}: ${error instanceof Error ? error.message : 'unknown error'}.`,
       );
     } finally {
       setExporting(false);
+      setExportLayout(false);
     }
   };
 
@@ -178,59 +229,143 @@ export function ChartFrame({ title, kind, children, table, busy }: Props) {
     }
   };
 
+  const onTabKey = (event: KeyboardEvent<HTMLButtonElement>) => {
+    if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
+    event.preventDefault();
+    const next: Tab =
+      event.key === 'Home'
+        ? 'chart'
+        : event.key === 'End'
+          ? 'data'
+          : tab === 'chart'
+            ? 'data'
+            : 'chart';
+    setTab(next);
+    tabRefs.current[next]?.focus();
+  };
+
+  // Escape closes the download menu and returns focus to its button; so does
+  // tabbing out of it.
+  const menuItem = {
+    onKeyDown: (event: KeyboardEvent<HTMLButtonElement>) => {
+      if (event.key === 'Escape' && menuOpen) {
+        setMenuOpen(false);
+        menuRef.current?.querySelector('button')?.focus();
+      }
+    },
+    onBlur: (event: FocusEvent<HTMLButtonElement>) => {
+      if (!menuRef.current?.contains(event.relatedTarget)) setMenuOpen(false);
+    },
+  };
+
+  const tabButton = (value: Tab, label: string) => (
+    <button
+      ref={(el) => {
+        tabRefs.current[value] = el;
+      }}
+      type="button"
+      role="tab"
+      id={`${id}-${value}-tab`}
+      aria-selected={tab === value}
+      aria-controls={`${id}-${value}`}
+      tabIndex={tab === value ? 0 : -1}
+      className={styles.tab}
+      onClick={() => setTab(value)}
+      onKeyDown={onTabKey}
+    >
+      {label}
+    </button>
+  );
+
   return (
     <div className={styles.frame}>
-      <div ref={canvasRef} className={styles.canvas} aria-busy={busy}>
-        {children(width)}
+      <div className={styles.toolbar}>
+        <div role="tablist" aria-label="View" className={styles.tabs}>
+          {tabButton('chart', 'Chart')}
+          {tabButton('data', 'Data')}
+        </div>
+        {tools && <div className={styles.tools}>{tools}</div>}
+        <div className={styles.actions}>
+          <SaveChart kind={kind} title={title} onMessage={setMessage} />
+          <button type="button" className={styles.button} onClick={() => void copyLink()}>
+            <LinkIcon />
+            Copy link
+          </button>
+          {/* A disclosure, not an ARIA menu: Tab moves through its three buttons. */}
+          <div ref={menuRef} className={styles.menu}>
+            <button
+              type="button"
+              className={styles.primary}
+              aria-expanded={menuOpen}
+              aria-controls={`${id}-downloads`}
+              disabled={exporting}
+              onClick={() => setMenuOpen((open) => !open)}
+              {...menuItem}
+            >
+              <DownloadIcon />
+              Download
+            </button>
+            <ul id={`${id}-downloads`} className={styles.menuList} hidden={!menuOpen}>
+              <li>
+                <button type="button" onClick={() => void exportAs('png')} {...menuItem}>
+                  PNG image
+                  <span>
+                    {exportWidth ? `${exportWidth} pixels wide, at this size` : 'High resolution'}
+                  </span>
+                </button>
+              </li>
+              <li>
+                <button type="button" onClick={() => void exportAs('svg')} {...menuItem}>
+                  SVG vector
+                  <span>For print and editing</span>
+                </button>
+              </li>
+              <li>
+                <button type="button" onClick={() => void exportAs('csv')} {...menuItem}>
+                  CSV data
+                  <span>The rows behind the chart</span>
+                </button>
+              </li>
+            </ul>
+          </div>
+        </div>
       </div>
-      <div className={styles.actions}>
-        <button
-          type="button"
-          className={styles.primary}
-          disabled={exporting}
-          onClick={() => void exportAs('png')}
-        >
-          <DownloadIcon />
-          Download PNG
-        </button>
-        <button
-          type="button"
-          className={styles.button}
-          disabled={exporting}
-          onClick={() => void exportAs('svg')}
-        >
-          <DownloadIcon />
-          Download SVG
-        </button>
-        <button type="button" className={styles.button} onClick={() => void copyLink()}>
-          <LinkIcon />
-          Copy link
-        </button>
-        <SaveChart kind={kind} title={title} onMessage={setMessage} />
+      <div
+        id={`${id}-chart`}
+        role="tabpanel"
+        aria-labelledby={`${id}-chart-tab`}
+        hidden={tab !== 'chart'}
+      >
+        <div ref={canvasRef} className={styles.canvas} aria-busy={busy}>
+          {busy && <div className={styles.progress} aria-hidden="true" />}
+          {width > 0 && children(width)}
+        </div>
+        {fitted && (
+          <p className={styles.fitNote}>
+            Fitted to your screen. Downloads use the full {layoutWidth * 2}-pixel layout.
+          </p>
+        )}
+        {exportLayout && layoutWidth !== undefined && (
+          <div ref={exportRef} className={styles.offscreen} aria-hidden="true">
+            {children(layoutWidth)}
+          </div>
+        )}
+      </div>
+      {/* Focusable so keyboard users can scroll a table wider than the screen. */}
+      <div
+        id={`${id}-data`}
+        ref={tableRef}
+        role="tabpanel"
+        aria-labelledby={`${id}-data-tab`}
+        hidden={tab !== 'data'}
+        className={styles.tableRegion}
+        tabIndex={0}
+      >
+        {table}
       </div>
       <p className={styles.status} role="status">
         {message}
       </p>
-      <button
-        type="button"
-        className={styles.tableToggle}
-        aria-expanded={showTable}
-        aria-controls={tableId}
-        onClick={() => setShowTable((v) => !v)}
-      >
-        {showTable ? 'Hide data table' : 'Show data table'}
-      </button>
-      {/* Focusable so keyboard users can scroll a table wider than the screen. */}
-      <div
-        id={tableId}
-        className={styles.tableRegion}
-        hidden={!showTable}
-        role="region"
-        aria-label="Data table"
-        tabIndex={0}
-      >
-        {showTable && table}
-      </div>
     </div>
   );
 }

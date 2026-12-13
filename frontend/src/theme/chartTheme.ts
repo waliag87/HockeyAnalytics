@@ -14,11 +14,18 @@ export interface ChartTheme {
   readonly grid: string;
   readonly axis: string;
   readonly track: string;
+  /** Context marks: everything that is not the subject. */
   readonly point: string;
+  /** Single-series bars. */
+  readonly bar: string;
   readonly highlight: string;
   readonly rule: string;
-  /** Categorical slots 1–3, for up to three compared players. */
-  readonly series: readonly [string, string, string];
+  /**
+   * Categorical slots 1–4 (red line, blue line, crease teal, penalty-box amber),
+   * assigned in order to focused entities, compared players, positions and trend
+   * lines. Validated for colour-vision deficiency; each slot also has a marker shape.
+   */
+  readonly series: readonly [string, string, string, string];
   /** Colours at percentiles 0, 25, 50, 75, 100. */
   readonly diverging: readonly [string, string, string, string, string];
   readonly fontDisplay: string;
@@ -27,8 +34,8 @@ export interface ChartTheme {
 
 const fonts = {
   fontDisplay: "'Big Shoulders Display', 'Arial Narrow', sans-serif",
-  fontBody:
-    "'Atkinson Hyperlegible Next Variable', 'Atkinson Hyperlegible Next', system-ui, sans-serif",
+  // Barlow Semi Condensed: open zeros and tabular figures, narrow enough for dense labels.
+  fontBody: "'Barlow Semi Condensed', 'Arial Narrow', system-ui, sans-serif",
 };
 
 export const lightChartTheme: ChartTheme = {
@@ -40,10 +47,11 @@ export const lightChartTheme: ChartTheme = {
   axis: '#a9b6c3',
   track: '#edf1f5',
   point: '#7d8fa1',
+  bar: '#2b4c7e',
   highlight: '#c21f3a',
   rule: '#c21f3a',
-  series: ['#257de0', '#f47230', '#00b894'],
-  diverging: ['#1757ac', '#6aabf1', '#aab3bd', '#f0868a', '#c8102e'],
+  series: ['#c21f3a', '#1b4fb8', '#00897a', '#a86200'],
+  diverging: ['#1757ac', '#6aabf1', '#c9d0d8', '#f0868a', '#c8102e'],
   ...fonts,
 };
 
@@ -56,10 +64,11 @@ export const darkChartTheme: ChartTheme = {
   axis: '#4a6078',
   track: '#1a2f48',
   point: '#7189a3',
+  bar: '#6f8fbd',
   highlight: '#ff7a8c',
   rule: '#ff7a8c',
-  series: ['#338ced', '#e76624', '#00a888'],
-  diverging: ['#5ea0ff', '#3a6fb8', '#5a6a7d', '#c2485c', '#ff5a70'],
+  series: ['#ec5d76', '#5f97f0', '#14a08c', '#cc8716'],
+  diverging: ['#5ea0ff', '#3f7fe0', '#56657a', '#e0566c', '#ff6b80'],
   ...fonts,
 };
 

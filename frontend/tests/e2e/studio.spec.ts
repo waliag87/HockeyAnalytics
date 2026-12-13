@@ -7,13 +7,63 @@ test('the home page plots every team from live data', async ({ page }) => {
   await expect(page.getByRole('heading', { level: 1 })).toHaveText(
     'Chart any NHL player or team in under a minute.',
   );
-  const chart = page.getByRole('img', {
-    name: /Expected goals against per 60 and expected goals for per 60/,
-  });
-  await expect(chart).toHaveAccessibleDescription(/Scatter plot of 32 points/);
-  await page.getByRole('link', { name: 'Make a player card' }).click();
+  const chart = page.getByRole('img', { name: /Who controls play at 5-on-5/ });
+  await expect(chart).toHaveAccessibleDescription(/^32 points\./);
+  await page
+    .getByRole('region', { name: 'Start from a template' })
+    .getByRole('link', { name: /Player card/ })
+    .click();
   await expect(page).toHaveURL(/\/studio\/card\?season=\d{4}&sit=5v5&player=\d+/);
   await expect(page).toHaveTitle(/percentile card \| Iceplot/);
+});
+
+test('start from a template and change anything', async ({ page }) => {
+  await page.goto('/make');
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('Make a chart');
+  await page.getByRole('link', { name: /Who controls play/ }).click();
+  await settled(page);
+  await expect(page).toHaveURL(/\/make\?chart=scatter&entity=teams/);
+  await expect(page.getByRole('img', { name: 'xGF/60 vs xGA/60' })).toHaveAccessibleDescription(
+    /^32 points\./,
+  );
+  await page.locator('label', { hasText: 'Ranked bars' }).click();
+  await expect(page).toHaveURL(/chart=bar/);
+  await expect(page.getByRole('img', { name: /leaders$/ })).toBeVisible();
+  await page.getByRole('combobox', { name: 'Metric' }).selectOption('gsax');
+  await expect(page.getByRole('img', { name: /saved above expected leaders/i })).toBeVisible();
+  await page.getByRole('tab', { name: 'Data' }).click();
+  await expect(page.getByRole('table').getByRole('row')).toHaveCount(33);
+});
+
+test('plot a formula metric across skaters', async ({ page }) => {
+  await page.goto('/make?chart=distribution&entity=skaters&metric=points_per60');
+  await settled(page);
+  await page.getByRole('button', { name: 'Combine two metrics for metric' }).click();
+  await page.getByRole('combobox', { name: 'Second metric' }).selectOption('goals_per60');
+  await page.locator('label', { hasText: 'minus' }).click();
+  await page.getByRole('button', { name: 'Use formula' }).click();
+  await expect(page).toHaveURL(/metric=sub:points_per60:goals_per60/);
+  await expect(page.getByRole('img', { name: /P\/60 − G\/60|across all skaters/ })).toBeVisible();
+});
+
+test('export the builder chart at its artboard size', async ({ page }) => {
+  await page.goto('/make?chart=scatter&entity=teams&x=xgf_per60&y=xga_per60');
+  await settled(page);
+  await page.getByRole('button', { name: 'Download' }).click();
+  const [png] = await Promise.all([
+    page.waitForEvent('download'),
+    page.getByRole('button', { name: /PNG image/ }).click(),
+  ]);
+  expect(png.suggestedFilename()).toBe('xgf-60-vs-xga-60-1600x900.png');
+  const bytes = await readFile(await png.path());
+  expect(bytes.readUInt32BE(16)).toBe(1600);
+  expect(bytes.readUInt32BE(20)).toBe(900);
+  await page.getByRole('button', { name: 'Download' }).click();
+  const [csv] = await Promise.all([
+    page.waitForEvent('download'),
+    page.getByRole('button', { name: /CSV data/ }).click(),
+  ]);
+  expect((await readFile(await csv.path(), 'utf8')).split('\r\n')).toHaveLength(33);
 });
 
 test('build a player card, export it and share it', async ({
@@ -32,11 +82,12 @@ test('build a player card, export it and share it', async ({
   await expect(card).toHaveAccessibleDescription(/Compared with \d+ defenders/);
   await expect(page).toHaveURL(/player=8480069/);
 
+  await page.getByRole('button', { name: 'Download' }).click();
   const [png] = await Promise.all([
     page.waitForEvent('download'),
-    page.getByRole('button', { name: 'Download PNG' }).click(),
+    page.getByRole('button', { name: /PNG image/ }).click(),
   ]);
-  expect(png.suggestedFilename()).toMatch(/^cale-makar-\d{4}-\d{2}-5v5\.png$/);
+  expect(png.suggestedFilename()).toMatch(/^cale-makar-\d{4}-\d{2}-5v5-\d+x\d+\.png$/);
   const pngBytes = await readFile(await png.path());
   expect(pngBytes.subarray(1, 4).toString()).toBe('PNG');
   expect(pngBytes.readUInt32BE(16)).toBeGreaterThanOrEqual(1600); // width from the IHDR chunk
@@ -44,9 +95,10 @@ test('build a player card, export it and share it', async ({
     /Downloaded cale-makar/,
   );
 
+  await page.getByRole('button', { name: 'Download' }).click();
   const [svg] = await Promise.all([
     page.waitForEvent('download'),
-    page.getByRole('button', { name: 'Download SVG' }).click(),
+    page.getByRole('button', { name: /SVG vector/ }).click(),
   ]);
   const svgText = await readFile(await svg.path(), 'utf8');
   expect(svgText).toContain('@font-face');
@@ -79,46 +131,34 @@ test('compare three players and read the table', async ({ page }) => {
       .or(page.getByRole('img', { name: /vs Tim Stützle/ })),
   ).toBeVisible();
   await expect(page.getByRole('combobox', { name: 'Add a player' })).toBeDisabled();
-  await page.getByRole('button', { name: 'Show data table' }).click();
+  await page.getByRole('tab', { name: 'Data' }).click();
   await expect(page.getByRole('columnheader', { name: 'Tim Stützle percentile' })).toBeVisible();
 });
 
-test('read and highlight scatter points with the keyboard', async ({ page, isMobile }) => {
+test('read and focus scatter points with the keyboard', async ({ page, isMobile }) => {
   test.skip(isMobile, 'Keyboard navigation is a desktop concern.');
-  await page.goto('/studio/scatter');
+  await page.goto('/make?chart=scatter&entity=teams&x=xgf_per60&y=xga_per60');
   await settled(page);
   const chart = page.getByRole('application', { name: /Interactive points/ });
   await chart.focus();
   await page.keyboard.press('ArrowRight');
   const status = chart.getByRole('status');
-  await expect(status).toHaveText(/Division\. xGF\/60 [\d.]+, \d+(st|nd|rd|th) percentile/);
+  await expect(status).toHaveText(/xGF\/60 [\d.]+ \(\d+(st|nd|rd|th) percentile\)/);
   await page.keyboard.press('Enter');
-  await expect(page).toHaveURL(/hl=[A-Z]{3}/);
+  await expect(page).toHaveURL(/picks=[A-Z]{3}/);
   await expect(status).toHaveText(/Highlighted\./);
 });
 
-test('switch the scatter to skaters and filter by position', async ({ page }) => {
-  await page.goto('/studio/scatter');
-  await settled(page);
-  await page.getByRole('radio', { name: 'Skaters' }).click();
-  await page.getByRole('combobox', { name: 'Positions' }).selectOption('D');
-  await expect(page).toHaveURL(/entity=skaters.*pos=D/);
-  await expect(
-    page.getByRole('img', { name: /Expected goals against per 60/ }),
-  ).toHaveAccessibleDescription(/Scatter plot of \d{2,3} points/);
-});
-
-test('leaderboards rank teams and filter skaters by team', async ({ page }) => {
-  await page.goto('/studio/leaderboard?season=2024&sit=5v5');
-  await settled(page);
-  await page.getByRole('combobox', { name: 'Team' }).selectOption('EDM');
-  await expect(
-    page.getByRole('img', { name: 'Highest points per 60' }),
-  ).toHaveAccessibleDescription(/First: Connor McDavid|First: Leon Draisaitl/);
-  await page.getByRole('radio', { name: 'Teams' }).click();
-  await expect(page.getByRole('img', { name: 'Highest expected goal share' })).toBeVisible();
-  await page.getByRole('button', { name: 'Show data table' }).click();
-  await expect(page.getByRole('table').getByRole('row')).toHaveCount(16);
+test('old studio links open the same chart in the builder', async ({ page }) => {
+  await page.goto('/studio/leaderboard?season=2024&sit=5v5&team=EDM&metric=goals_per60');
+  await expect(page).toHaveURL(
+    /\/make\?chart=bar&entity=skaters&season=2024&sit=5v5&teams=EDM&metric=goals_per60/,
+  );
+  await expect(page.getByRole('img', { name: 'Goals per 60 leaders' })).toHaveAccessibleDescription(
+    /Connor McDavid|Leon Draisaitl|Zach Hyman/,
+  );
+  await page.goto('/studio/scatter?entity=skaters&pos=D');
+  await expect(page).toHaveURL(/\/make\?chart=scatter&entity=skaters&.*pos=D/);
 });
 
 test('the theme toggle persists across visits', async ({ page }) => {

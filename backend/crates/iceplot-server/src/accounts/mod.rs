@@ -155,7 +155,8 @@ fn hex(bytes: &[u8]) -> String {
         })
 }
 
-/// The four chart studios a saved chart can reopen in.
+/// The tools a saved chart can reopen in: the chart builder and the four studios.
+/// Scatter and leaderboard charts saved before the builder still open, redirected.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum ChartKind {
@@ -163,6 +164,7 @@ pub enum ChartKind {
     Compare,
     Scatter,
     Leaderboard,
+    Builder,
 }
 
 impl ChartKind {
@@ -172,13 +174,20 @@ impl ChartKind {
             Self::Compare => "compare",
             Self::Scatter => "scatter",
             Self::Leaderboard => "leaderboard",
+            Self::Builder => "builder",
         }
     }
 
     fn parse(raw: &str) -> Option<Self> {
-        [Self::Card, Self::Compare, Self::Scatter, Self::Leaderboard]
-            .into_iter()
-            .find(|k| k.as_str() == raw)
+        [
+            Self::Card,
+            Self::Compare,
+            Self::Scatter,
+            Self::Leaderboard,
+            Self::Builder,
+        ]
+        .into_iter()
+        .find(|k| k.as_str() == raw)
     }
 }
 

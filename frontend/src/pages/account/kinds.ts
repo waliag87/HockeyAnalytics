@@ -6,4 +6,5 @@ export const KIND_LABEL: Record<ChartKind, string> = {
   compare: 'Comparison',
   scatter: 'Scatter plot',
   leaderboard: 'Leaderboard',
+  builder: 'Chart builder',
 };

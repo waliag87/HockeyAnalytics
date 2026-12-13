@@ -8,6 +8,7 @@
   --ice: #eef3f7;
   --surface: #ffffff;
   --surface-raised: #f7fafc;
+  --surface-sunken: #e6edf3;
   --ink: #0e2034;
   --ink-2: #44566b;
   --line: #d3dde6;
@@ -19,12 +20,16 @@
   --focus: #1b4fb8;
   --danger: #a3172d;
   --shadow: 0 1px 2px rgb(14 32 52 / 0.06), 0 8px 24px -12px rgb(14 32 52 / 0.18);
+  --shadow-sm: 0 1px 2px rgb(14 32 52 / 0.08);
+  --shadow-pop: 0 2px 4px rgb(14 32 52 / 0.08), 0 16px 40px -12px rgb(14 32 52 / 0.28);
 
   --font-display: 'Big Shoulders Display', 'Arial Narrow', sans-serif;
   --font-body:
     'Atkinson Hyperlegible Next Variable', 'Atkinson Hyperlegible Next', system-ui, sans-serif;
 
+  --t-xs: 0.8125rem;
   --t-sm: 0.875rem;
+  --t-ui: 0.9375rem;
   --t-base: 1.0625rem;
   --t-lg: 1.3125rem;
   --t-xl: 1.5rem;
@@ -41,8 +46,8 @@
   --s-7: 3rem;
   --s-8: 4.5rem;
 
-  --radius-control: 6px;
-  --radius-panel: 10px;
+  --radius-control: 8px;
+  --radius-panel: 12px;
   --measure: 68ch;
   --page-max: 84rem;
   --target: 2.75rem; /* 44px minimum touch target */
@@ -54,17 +59,20 @@
   --ice: #0b1828;
   --surface: #112338;
   --surface-raised: #162b44;
+  --surface-sunken: #0e1f33;
   --ink: #e6eef6;
   --ink-2: #a3b3c4;
   --line: #24384f;
   --line-strong: #6f86a0;
-  --blueline: #8db8ff;
-  --blueline-ink: #0b1828;
+  --blueline: #6aa5ff;
+  --blueline-ink: #06101c;
   --blueline-wash: #1a3354;
   --redline: #ff7a8c;
   --focus: #8db8ff;
   --danger: #ff8fa0;
   --shadow: 0 1px 2px rgb(0 0 0 / 0.3), 0 10px 30px -14px rgb(0 0 0 / 0.6);
+  --shadow-sm: 0 1px 2px rgb(0 0 0 / 0.3);
+  --shadow-pop: 0 2px 4px rgb(0 0 0 / 0.3), 0 16px 40px -12px rgb(0 0 0 / 0.7);
 }
 
 @media (prefers-color-scheme: dark) {
@@ -73,16 +81,19 @@
     --ice: #0b1828;
     --surface: #112338;
     --surface-raised: #162b44;
+    --surface-sunken: #0e1f33;
     --ink: #e6eef6;
     --ink-2: #a3b3c4;
     --line: #24384f;
     --line-strong: #6f86a0;
-    --blueline: #8db8ff;
-    --blueline-ink: #0b1828;
+    --blueline: #6aa5ff;
+    --blueline-ink: #06101c;
     --blueline-wash: #1a3354;
     --redline: #ff7a8c;
     --focus: #8db8ff;
     --danger: #ff8fa0;
     --shadow: 0 1px 2px rgb(0 0 0 / 0.3), 0 10px 30px -14px rgb(0 0 0 / 0.6);
+    --shadow-sm: 0 1px 2px rgb(0 0 0 / 0.3);
+    --shadow-pop: 0 2px 4px rgb(0 0 0 / 0.3), 0 16px 40px -12px rgb(0 0 0 / 0.7);
   }
 }

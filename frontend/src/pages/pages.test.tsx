@@ -10,7 +10,7 @@ const search = (router: ReturnType<typeof renderRoute>['router']) =>
   new URLSearchParams(router.state.location.search);
 
 describe('home page', () => {
-  it('leads with the promise and a live chart, and links to every studio', async () => {
+  it('leads with the promise and a live chart, and links to templates', async () => {
     const { container } = renderRoute('/');
     expect(
       screen.getByRole('heading', {
@@ -19,13 +19,13 @@ describe('home page', () => {
       }),
     ).toBeInTheDocument();
     expect(
-      await screen.findByRole('img', {
-        name: /Expected goals against per 60 and expected goals for per 60/,
-      }),
+      await screen.findByRole('img', { name: /Who controls play at 5-on-5/ }),
     ).toBeInTheDocument();
-    const tiles = within(screen.getByRole('region', { name: 'Pick a chart' }));
-    for (const name of [/Player card/, /Compare/, /Scatter/, /Leaderboard/])
+    const tiles = within(screen.getByRole('region', { name: 'Start from a template' }));
+    for (const name of [/Player card/, /Who controls play/, /Leaderboard/, /Team grid/])
       expect(tiles.getByRole('link', { name })).toBeInTheDocument();
+    const hero = within(screen.getByRole('region', { name: /Chart any NHL player/ }));
+    expect(hero.getByRole('link', { name: 'Make a chart' })).toHaveAttribute('href', '/make');
     expect(document.title).toBe('Iceplot');
     await expectNoAxeViolations(container);
   });
@@ -49,7 +49,7 @@ describe('player card studio', () => {
     const user = userEvent.setup();
     renderRoute('/studio/card?season=2026&player=8478402');
     await screen.findByRole('img', { name: /Connor McDavid/ });
-    await user.click(screen.getByRole('button', { name: 'Show data table' }));
+    await user.click(screen.getByRole('tab', { name: 'Data' }));
     const table = within(screen.getByRole('table', { name: 'Connor McDavid, 2026–27, 5-on-5' }));
     expect(table.getByRole('columnheader', { name: 'Median forward' })).toBeInTheDocument();
     expect(table.getByRole('rowheader', { name: 'Time on ice per game' })).toBeInTheDocument();
@@ -59,12 +59,17 @@ describe('player card studio', () => {
     const user = userEvent.setup();
     const { router } = renderRoute('/studio/card?season=2026&player=8478402');
     await screen.findByRole('img', { name: /Connor McDavid/ });
-    await user.type(screen.getByRole('combobox', { name: 'Player' }), 'stut');
+    const field = screen.getByRole('combobox', { name: 'Player' });
+    expect(field).toHaveValue('Connor McDavid');
+    // Focus selects the name, so typing replaces it.
+    await user.type(field, 'stut');
     await user.click(await screen.findByRole('option', { name: /Tim Stützle/ }));
     await waitFor(() => expect(search(router).get('player')).toBe('8482116'));
     expect(
       await screen.findByRole('img', { name: 'Tim Stützle, 2026–27 percentile card' }),
     ).toBeInTheDocument();
+    await user.tab();
+    expect(field).toHaveValue('Tim Stützle');
   });
 
   it('applies and resets a custom ice-time minimum', async () => {
@@ -145,7 +150,7 @@ describe('compare studio', () => {
     const user = userEvent.setup();
     renderRoute('/studio/compare?season=2026&players=8478402,8478483&metrics=xgf_pct');
     await screen.findByRole('img', { name: /Connor McDavid vs Mitch Marner/ });
-    await user.click(screen.getByRole('button', { name: 'Show data table' }));
+    await user.click(screen.getByRole('tab', { name: 'Data' }));
     const table = screen.getByRole('table', { name: /Connor McDavid vs Mitch Marner/ });
     expect(
       within(table).getByRole('columnheader', { name: 'Mitch Marner percentile' }),
@@ -156,38 +161,56 @@ describe('compare studio', () => {
   });
 });
 
-describe('scatter studio', () => {
-  it('plots teams by default and highlights a chosen team', async () => {
-    const user = userEvent.setup();
-    const { router, container } = renderRoute('/studio/scatter');
+describe('chart builder', () => {
+  it('opens on a gallery of templates', async () => {
+    const { container } = renderRoute('/make');
     expect(
-      await screen.findByRole('img', {
-        name: /Expected goals against per 60 and expected goals for per 60/,
-      }),
+      await screen.findByRole('heading', { level: 1, name: 'Make a chart' }),
     ).toBeInTheDocument();
-    expect(search(router).get('entity')).toBe('teams');
-    expect(screen.queryByRole('spinbutton', { name: 'Minimum ice time' })).not.toBeInTheDocument();
-    const add = screen.getByRole('button', { name: 'Highlight' });
-    expect(add).toBeDisabled();
-    await user.selectOptions(screen.getByRole('combobox', { name: 'Highlight a team' }), 'TOR');
-    await user.click(add);
-    await waitFor(() => expect(search(router).get('hl')).toBe('TOR'));
-    expect(screen.getByRole('button', { name: 'Remove Toronto Maple Leafs' })).toBeInTheDocument();
+    for (const group of ['Players', 'Teams', 'League'])
+      expect(screen.getByRole('heading', { level: 2, name: group })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: /Start from scratch/ })).toHaveAttribute(
+      'href',
+      '/make?chart=scatter',
+    );
+    expect(document.title).toBe('Make a chart | Iceplot');
     await expectNoAxeViolations(container);
   });
 
-  it('highlights skaters from search and lists every point in the table', async () => {
+  it('plots teams on a scatter and focuses a chosen team', async () => {
     const user = userEvent.setup();
-    const { router } = renderRoute('/studio/scatter?entity=skaters&season=2026&pos=F');
-    expect(
-      await screen.findByRole('img', { name: /Expected goals against per 60/ }),
-    ).toHaveAccessibleDescription(/Scatter plot of 4 points/);
-    await user.type(screen.getByRole('combobox', { name: 'Highlight a player' }), 'cauf');
-    await user.click(await screen.findByRole('option', { name: /Cole Caufield/ }));
-    await waitFor(() => expect(search(router).get('hl')).toBe('8481540'));
-    await user.click(screen.getByRole('button', { name: 'Remove Cole Caufield' }));
-    await waitFor(() => expect(search(router).has('hl')).toBe(false));
-    await user.click(screen.getByRole('button', { name: 'Show data table' }));
+    const { router, container } = renderRoute(
+      '/make?chart=scatter&entity=teams&x=xgf_per60&y=xga_per60',
+    );
+    expect(await screen.findByRole('img', { name: /xGF\/60 vs xGA\/60/ })).toBeInTheDocument();
+    expect(screen.queryByRole('spinbutton', { name: 'Minimum ice time' })).not.toBeInTheDocument();
+    await user.selectOptions(screen.getByRole('combobox', { name: 'Add a team' }), 'TOR');
+    await waitFor(() => expect(search(router).get('picks')).toBe('TOR'));
+    expect(screen.getByRole('button', { name: 'Remove Toronto Maple Leafs' })).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Swap X and Y' }));
+    await waitFor(() => expect(search(router).get('x')).toBe('xga_per60'));
+    expect(search(router).get('y')).toBe('xgf_per60');
+    await expectNoAxeViolations(container);
+  });
+
+  it('switches chart type and keeps the metric', async () => {
+    const user = userEvent.setup();
+    const { router } = renderRoute('/make?chart=bar&entity=skaters&metric=points_per60');
+    expect(await screen.findByRole('img', { name: /leaders/ })).toBeInTheDocument();
+    await user.selectOptions(screen.getByRole('combobox', { name: 'Order' }), 'asc');
+    await waitFor(() => expect(search(router).get('order')).toBe('asc'));
+    expect(await screen.findByRole('img', { name: /^Lowest/ })).toBeInTheDocument();
+    await user.click(screen.getByRole('radio', { name: 'Beeswarm' }));
+    await waitFor(() => expect(search(router).get('chart')).toBe('distribution'));
+    expect(search(router).get('metric')).toBe('points_per60');
+    expect(await screen.findByRole('img', { name: /across all skaters/ })).toBeInTheDocument();
+  });
+
+  it('lists every plotted row in the data tab', async () => {
+    const user = userEvent.setup();
+    renderRoute('/make?chart=bar&entity=skaters&metric=points_per60');
+    await screen.findByRole('img', { name: /leaders/ });
+    await user.click(screen.getByRole('tab', { name: 'Data' }));
     const table = within(screen.getByRole('table'));
     expect(table.getAllByRole('rowheader').map((c) => c.textContent)).toEqual([
       'Connor McDavid',
@@ -195,39 +218,35 @@ describe('scatter studio', () => {
       'Mitch Marner',
       'Cole Caufield',
     ]);
-    expect(table.getByRole('columnheader', { name: 'Team and position' })).toBeInTheDocument();
   });
 
-  it('switches to skaters and resets highlights and metrics', async () => {
+  it('uses a typed title and drops it when cleared', async () => {
     const user = userEvent.setup();
-    const { router } = renderRoute('/studio/scatter?entity=teams&season=2026&hl=TOR&x=gsax');
-    await screen.findByRole('img', { name: /goals saved above expected/ });
-    await user.click(screen.getByRole('radio', { name: 'Skaters' }));
-    await waitFor(() => expect(search(router).get('entity')).toBe('skaters'));
-    expect(search(router).has('hl')).toBe(false);
-    expect(search(router).get('x')).toBe('xgf_per60');
-    expect(await screen.findByRole('spinbutton', { name: 'Minimum ice time' })).toBeInTheDocument();
-    expect(screen.getByRole('combobox', { name: 'Positions' })).toBeInTheDocument();
+    const { router } = renderRoute('/make?chart=bar&entity=skaters&metric=points_per60');
+    await screen.findByRole('img', { name: /leaders/ });
+    const field = screen.getByRole('textbox', { name: 'Title' });
+    await user.type(field, 'Who scores most{Enter}');
+    await waitFor(() => expect(search(router).get('title')).toBe('Who scores most'));
+    expect(await screen.findByRole('img', { name: /Who scores most/ })).toBeInTheDocument();
+    expect(document.title).toBe('Who scores most | Iceplot');
+    await user.clear(screen.getByRole('textbox', { name: 'Title' }));
+    await user.tab();
+    await waitFor(() => expect(search(router).has('title')).toBe(false));
   });
-});
 
-describe('leaderboard studio', () => {
-  it('ranks skaters and follows order, team and size changes', async () => {
+  it('plots a formula the reader builds from two metrics', async () => {
     const user = userEvent.setup();
-    const { router, container } = renderRoute('/studio/leaderboard');
-    expect(await screen.findByRole('img', { name: 'Highest points per 60' })).toBeInTheDocument();
-    expect(document.title).toBe('Highest points per 60 | Iceplot');
-    await user.click(screen.getByRole('radio', { name: 'Lowest first' }));
-    await waitFor(() => expect(search(router).get('order')).toBe('asc'));
-    expect(await screen.findByRole('img', { name: 'Lowest points per 60' })).toBeInTheDocument();
-    await user.selectOptions(screen.getByRole('combobox', { name: 'Team' }), 'EDM');
-    await waitFor(() => expect(search(router).get('team')).toBe('EDM'));
-    await user.selectOptions(screen.getByRole('combobox', { name: 'Show' }), '10');
-    await waitFor(() => expect(search(router).get('n')).toBe('10'));
-    await user.click(screen.getByRole('button', { name: 'Show data table' }));
-    const table = within(screen.getByRole('table'));
-    expect(table.getAllByRole('row')[1]).toHaveTextContent(/^1Cole Caufield/);
-    await expectNoAxeViolations(container);
+    const { router } = renderRoute('/make?chart=bar&entity=skaters&metric=points_per60');
+    await screen.findByRole('img', { name: /leaders/ });
+    await user.click(screen.getByRole('button', { name: 'Combine two metrics for metric' }));
+    await user.selectOptions(
+      screen.getByRole('combobox', { name: 'Second metric' }),
+      'goals_per60',
+    );
+    await user.click(screen.getByRole('radio', { name: /minus/i }));
+    await user.click(screen.getByRole('button', { name: 'Use formula' }));
+    await waitFor(() => expect(search(router).get('metric')).toBe('sub:points_per60:goals_per60'));
+    expect(screen.getByRole('button', { name: 'Edit formula for metric' })).toBeInTheDocument();
   });
 
   it('says so when nobody qualifies', async () => {
@@ -236,22 +255,18 @@ describe('leaderboard studio', () => {
         HttpResponse.json({ ...skaterTable(['points_per60']), rows: [] }),
       ),
     );
-    renderRoute('/studio/leaderboard?season=2026');
+    renderRoute('/make?chart=bar&entity=skaters&metric=points_per60');
     expect(
-      await screen.findByRole('heading', { name: 'Nobody matches these settings' }),
+      await screen.findByRole('heading', { name: 'Nothing matches these settings' }),
     ).toBeInTheDocument();
   });
 
-  it('ranks teams league-wide without skater filters', async () => {
-    const user = userEvent.setup();
-    const { router } = renderRoute('/studio/leaderboard?season=2026');
-    await screen.findByRole('img', { name: /points per 60/ });
-    await user.click(screen.getByRole('radio', { name: 'Teams' }));
-    await waitFor(() => expect(search(router).get('entity')).toBe('teams'));
-    expect(
-      await screen.findByRole('img', { name: 'Highest expected goal share' }),
-    ).toBeInTheDocument();
-    expect(screen.queryByRole('combobox', { name: 'Team' })).not.toBeInTheDocument();
+  it('sends old studio links to the builder', async () => {
+    const { router } = renderRoute('/studio/leaderboard?metric=goals_per60&team=TOR&n=10');
+    await waitFor(() => expect(router.state.location.pathname).toBe('/make'));
+    expect(search(router).get('chart')).toBe('bar');
+    expect(search(router).get('metric')).toBe('goals_per60');
+    expect(search(router).get('teams')).toBe('TOR');
   });
 });
 

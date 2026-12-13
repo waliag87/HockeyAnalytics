@@ -61,11 +61,8 @@ function CardStudioBody({ catalog }: { catalog: Catalog }) {
         label="Player"
         season={state.season}
         onSelect={(player) => update({ player: player.id })}
-        hint={
-          card
-            ? `Showing ${card.player.name}. Type at least two letters to search.`
-            : 'Type at least two letters to search.'
-        }
+        selected={card?.player.name}
+        hint="Type at least two letters to search."
       />
       <BaseControls catalog={catalog} state={state} onChange={update} />
       <MetricChecklist

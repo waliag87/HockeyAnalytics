@@ -7,10 +7,9 @@ import { Logo } from './Logo';
 import styles from './Layout.module.css';
 
 const NAV = [
+  { to: '/make', label: 'Make a chart' },
   { to: '/studio/card', label: 'Player card' },
   { to: '/studio/compare', label: 'Compare' },
-  { to: '/studio/scatter', label: 'Scatter' },
-  { to: '/studio/leaderboard', label: 'Leaderboard' },
   { to: '/my-charts', label: 'My charts' },
   { to: '/methodology', label: 'Methodology' },
 ];
@@ -34,7 +33,7 @@ function ThemeToggle() {
           strokeLinejoin="round"
         />
       </svg>
-      Dark theme
+      <span className={styles.toggleLabel}>Dark theme</span>
     </button>
   );
 }

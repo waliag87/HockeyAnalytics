@@ -1,6 +1,9 @@
 @import '@fontsource/big-shoulders-display/latin-700';
 @import '@fontsource/big-shoulders-display/latin-800';
 @import '@fontsource-variable/atkinson-hyperlegible-next/wght';
+@import '@fontsource/barlow-semi-condensed/latin-500';
+@import '@fontsource/barlow-semi-condensed/latin-600';
+@import '@fontsource/barlow-semi-condensed/latin-700';
 @import './tokens.css';
 
 *,

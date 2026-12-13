@@ -4,19 +4,50 @@
   min-width: 0;
 }
 
-.canvas {
-  position: relative;
-  min-height: 18rem;
-  border: 1px solid var(--line);
-  border-radius: 4px;
-  background: var(--surface);
-  box-shadow: var(--shadow);
-  overflow: hidden;
-  transition: opacity 160ms var(--ease);
+.toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-2) var(--s-3);
 }
 
-.canvas[aria-busy='true'] {
-  opacity: 0.55;
+.tabs {
+  display: inline-flex;
+  padding: 3px;
+  border-radius: var(--radius-control);
+  background: var(--surface-sunken);
+}
+
+.tab {
+  min-height: calc(var(--target) - 6px);
+  min-width: 4.5rem;
+  padding: 0 var(--s-3);
+  border: 1px solid transparent;
+  border-radius: calc(var(--radius-control) - 2px);
+  background: none;
+  color: var(--ink-2);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.tab[aria-selected='true'] {
+  border-color: var(--line-strong);
+  background: var(--surface);
+  color: var(--ink);
+  box-shadow: var(--shadow-sm);
+}
+
+.tab:focus-visible {
+  outline: 3px solid var(--focus);
+  outline-offset: 2px;
+}
+
+.tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-2);
 }
 
 .actions {
@@ -24,6 +55,106 @@
   flex-wrap: wrap;
   align-items: center;
   gap: var(--s-2);
+  margin-left: auto;
+}
+
+.canvas {
+  position: relative;
+  min-height: 18rem;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: var(--surface);
+  overflow: hidden;
+}
+
+/* While new data loads, the old chart stays crisp under a thin progress bar. */
+.progress {
+  position: absolute;
+  inset: 0 0 auto;
+  z-index: 2;
+  height: 3px;
+  overflow: hidden;
+  background: var(--surface-sunken);
+}
+
+.progress::after {
+  content: '';
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 35%;
+  background: var(--blueline);
+  animation: progress 1.1s var(--ease) infinite;
+}
+
+@keyframes progress {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(300%);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .progress::after {
+    width: 100%;
+    animation: none;
+    opacity: 0.6;
+  }
+}
+
+.menu {
+  position: relative;
+}
+
+.menuList {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 6px);
+  z-index: 10;
+  display: grid;
+  min-width: 15rem;
+  margin: 0;
+  padding: var(--s-1);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-control);
+  background: var(--surface);
+  box-shadow: var(--shadow-pop);
+  list-style: none;
+}
+
+.menuList[hidden] {
+  display: none;
+}
+
+.menuList button {
+  display: grid;
+  width: 100%;
+  min-height: var(--target);
+  padding: var(--s-2) var(--s-3);
+  border: 0;
+  border-radius: calc(var(--radius-control) - 2px);
+  background: none;
+  color: var(--ink);
+  font: inherit;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+}
+
+.menuList button span {
+  color: var(--ink-2);
+  font-size: var(--t-sm);
+  font-weight: 400;
+}
+
+.menuList button:hover {
+  background: var(--surface-sunken);
+}
+
+.menuList button:focus-visible {
+  outline: 3px solid var(--focus);
+  outline-offset: -3px;
 }
 
 .button {
@@ -83,13 +214,9 @@ a.button {
   min-height: 1.4em;
 }
 
-.tableToggle {
-  composes: button;
-  justify-self: start;
-}
-
 .tableRegion {
-  overflow-x: auto;
+  max-height: 70dvh;
+  overflow: auto;
   border: 1px solid var(--line);
   border-radius: var(--radius-panel);
   background: var(--surface);
@@ -97,4 +224,19 @@ a.button {
 
 .tableRegion:focus-visible {
   outline: 3px solid var(--focus);
+}
+
+.fitNote {
+  margin-top: var(--s-2);
+  color: var(--ink-2);
+  font-size: var(--t-sm);
+}
+
+/* Holds the full-size artboard while an export is drawn; never seen. */
+.offscreen {
+  position: fixed;
+  top: 0;
+  left: -100000px;
+  width: max-content;
+  pointer-events: none;
 }

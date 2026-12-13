@@ -20,16 +20,16 @@ test('signing up sets a hardened session cookie', async ({ page, context }) => {
 
 test('save a chart, find it in My charts, rename it, reopen it and delete it', async ({ page }) => {
   await createAccount(page);
-  await page.goto('/studio/leaderboard');
+  await page.goto('/make?chart=bar&metric=goals_per60');
   await settled(page);
   const studioUrl = page.url();
-  await page.getByRole('button', { name: 'Save to My charts' }).click();
+  await page.getByRole('button', { name: 'Save', exact: true }).click();
   await expect(page.getByRole('status').filter({ hasText: 'to My charts.' })).toBeVisible();
   await page.getByRole('link', { name: 'View My charts' }).click();
 
   const list = page.getByRole('list', { name: 'Saved charts' });
   await expect(list.getByRole('listitem')).toHaveCount(1);
-  await expect(list).toContainText('Leaderboard, saved');
+  await expect(list).toContainText('Chart builder, saved');
   await expectAccessible(page);
 
   await list.getByRole('button', { name: /^Rename / }).click();
@@ -56,7 +56,7 @@ test('signed out, saving leads through sign-in and back to the chart', async ({ 
   await page.getByRole('button', { name: 'Sign out' }).click();
   await expect(page.getByRole('link', { name: 'Sign in', exact: true })).toBeVisible();
 
-  await page.goto('/studio/scatter');
+  await page.goto('/make?chart=scatter&entity=teams');
   await settled(page);
   const chartUrl = page.url();
   await page.getByRole('link', { name: 'Sign in to save' }).click();
@@ -66,7 +66,7 @@ test('signed out, saving leads through sign-in and back to the chart', async ({ 
   await page.getByRole('button', { name: 'Sign in' }).click();
   await expect(page).toHaveURL(chartUrl);
   await settled(page);
-  await expect(page.getByRole('button', { name: 'Save to My charts' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Save', exact: true })).toBeVisible();
 });
 
 test('wrong passwords are refused, then rate limited', async ({ page, request }) => {

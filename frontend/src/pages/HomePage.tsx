@@ -1,52 +1,70 @@
-import { useId, useMemo } from 'react';
+import { useMemo } from 'react';
 import { Link } from 'react-router';
 import { useTeamTable } from '../api/queries';
 import type { Catalog } from '../api/types';
-import { ScatterChart } from '../charts/ScatterChart';
+import { BuilderScatter } from '../builder/charts/BuilderScatter';
+import { focusPaint } from '../builder/charts/common';
+import { ChartIcon } from '../builder/ChartIcon';
+import { buildFrame } from '../builder/data';
+import { resolveMetric } from '../builder/formula';
+import { TEMPLATE_GROUPS } from '../builder/templates';
 import { Loading } from '../components/status/Status';
 import { useDocumentTitle } from '../hooks/useDocumentTitle';
 import { useElementWidth } from '../hooks/useElementWidth';
 import { useTheme } from '../theme/useTheme';
 import styles from './HomePage.module.css';
 import { CatalogGate } from './studio/shared';
-import { scatterPoints, scatterTitle } from './studio/scatterData';
 
 const HERO_X = 'xgf_per60';
 const HERO_Y = 'xga_per60';
 
+/** The home page's live chart: this season's teams, with the two best at each end in focus. */
 function HeroChart({ catalog }: { catalog: Catalog }) {
   const season = catalog.seasons[0];
   const { chart: theme } = useTheme();
-  const id = useId();
   const [ref, width] = useElementWidth<HTMLDivElement>(560);
-  const xDef = catalog.metrics.team.find((d) => d.id === HERO_X);
-  const yDef = catalog.metrics.team.find((d) => d.id === HERO_Y);
+  const x = resolveMetric(HERO_X, catalog.metrics.team);
+  const y = resolveMetric(HERO_Y, catalog.metrics.team);
   const query = useTeamTable(
-    season && xDef && yDef
-      ? { season: season.id, situation: '5v5', metrics: [HERO_X, HERO_Y] }
-      : null,
+    season && x && y ? { season: season.id, situation: '5v5', metrics: [HERO_X, HERO_Y] } : null,
   );
-  const points = useMemo(() => scatterPoints('teams', query.data, HERO_X, HERO_Y), [query.data]);
-  if (!season || !xDef || !yDef) return null;
-  const link = `/studio/scatter?entity=teams&season=${season.id}&sit=5v5&x=${HERO_X}&y=${HERO_Y}`;
+  const frame = useMemo(
+    () => (query.data && x && y ? buildFrame(query.data, [x, y], []) : null),
+    // x and y are rebuilt each render from the same catalog entries.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [query.data],
+  );
+  if (!season || !x || !y) return null;
+  const best = (id: string, sign: number) =>
+    [...(frame?.entries ?? [])].sort(
+      (a, b) => sign * ((b.values[id] ?? 0) - (a.values[id] ?? 0)),
+    )[0]?.id;
+  const picks = [best(HERO_X, 1), best(HERO_Y, -1)].filter(
+    (id, i, all): id is string => id !== undefined && all.indexOf(id) === i,
+  );
+  const link = `/make?chart=scatter&entity=teams&season=${season.id}&sit=5v5&x=${HERO_X}&y=${HERO_Y}&picks=${picks.join(',')}`;
   return (
     <figure className={styles.heroFigure}>
       <div ref={ref} className={styles.heroCanvas}>
-        {query.data && points.length > 0 ? (
-          <ScatterChart
-            id={id}
-            title={scatterTitle(xDef, yDef)}
+        {frame && frame.entries.length > 0 ? (
+          <BuilderScatter
+            id="home-hero"
+            title="Who controls play at 5-on-5"
             subtitles={[
-              `Every team, ${season.label} regular season, 5-on-5. Up and right is better.`,
+              `Expected goals for and against per 60 minutes, every team, ${season.label}. Up and right is better.`,
             ]}
-            points={points}
-            xDef={xDef}
-            yDef={yDef}
-            xMedian={query.data.league[HERO_X]?.median ?? null}
-            yMedian={query.data.league[HERO_Y]?.median ?? null}
-            highlight={new Set()}
+            entries={frame.entries}
+            x={x}
+            y={y}
+            size={null}
+            colorBy="none"
+            color={null}
+            fit={false}
+            medians={frame.medians}
             labelAll
-            sources={query.data.sources}
+            highlight={new Set(picks)}
+            paint={focusPaint(picks, theme)}
+            sources={frame.sources}
             width={width}
             theme={theme}
           />
@@ -55,102 +73,18 @@ function HeroChart({ catalog }: { catalog: Catalog }) {
         )}
       </div>
       <figcaption className={styles.heroCaption}>
-        Live from this season’s data. <Link to={link}>Open this chart in the studio</Link> to change
-        the metrics or highlight teams.
+        Live from this season’s data. <Link to={link}>Open this chart in the builder</Link> to
+        change the metrics or focus on other teams.
       </figcaption>
     </figure>
   );
 }
 
-function Pictogram({ kind }: { kind: 'card' | 'compare' | 'scatter' | 'leaderboard' }) {
-  const red = 'var(--redline)';
-  const blue = 'var(--blueline)';
-  const ink = 'var(--line-strong)';
-  return (
-    <svg className={styles.pictogram} viewBox="0 0 96 56" aria-hidden="true" focusable="false">
-      {kind === 'card' &&
-        [86, 64, 30, 74, 18].map((w, i) => (
-          <rect
-            key={i}
-            x={4}
-            y={4 + i * 10}
-            width={w}
-            height={6}
-            rx={3}
-            fill={w > 50 ? red : blue}
-          />
-        ))}
-      {kind === 'compare' &&
-        (
-          [
-            [70, 30],
-            [40, 62],
-            [84, 50],
-            [22, 56],
-          ] as const
-        ).map(([a, b], i) => (
-          <g key={i}>
-            <line x1={4} x2={92} y1={8 + i * 13} y2={8 + i * 13} stroke={ink} strokeWidth={1} />
-            <circle cx={a} cy={8 + i * 13} r={4} fill={blue} />
-            <rect x={b - 4} y={4 + i * 13} width={8} height={8} fill={red} />
-          </g>
-        ))}
-      {kind === 'scatter' &&
-        [
-          [12, 44],
-          [22, 36],
-          [30, 40],
-          [38, 28],
-          [46, 30],
-          [52, 20],
-          [60, 24],
-          [68, 14],
-          [80, 10],
-          [26, 22],
-          [72, 34],
-        ].map(([x, y], i) => <circle key={i} cx={x} cy={y} r={3.5} fill={i === 8 ? red : blue} />)}
-      {kind === 'leaderboard' &&
-        [88, 76, 70, 58, 50].map((w, i) => (
-          <rect
-            key={i}
-            x={4}
-            y={4 + i * 10}
-            width={w}
-            height={6}
-            rx={3}
-            fill={i === 0 ? red : ink}
-          />
-        ))}
-    </svg>
-  );
-}
-
-const CHARTS = [
-  {
-    kind: 'card',
-    to: '/studio/card',
-    title: 'Player card',
-    body: 'One skater’s percentile ranks against every forward or defender, the format popularised by public hockey analysts.',
-  },
-  {
-    kind: 'compare',
-    to: '/studio/compare',
-    title: 'Compare',
-    body: 'Up to three skaters side by side on the same percentile scale.',
-  },
-  {
-    kind: 'scatter',
-    to: '/studio/scatter',
-    title: 'Scatter',
-    body: 'Any two metrics against each other, for all 32 teams or hundreds of skaters.',
-  },
-  {
-    kind: 'leaderboard',
-    to: '/studio/leaderboard',
-    title: 'Leaderboard',
-    body: 'The top or bottom 10 to 25 by any metric, filtered by position or team.',
-  },
-] as const;
+const FEATURED = ['card', 'control', 'rank', 'leaders', 'career', 'team-grid'];
+const TEMPLATES = TEMPLATE_GROUPS.flatMap((g) => g.templates);
+const CHARTS = FEATURED.map((id) => TEMPLATES.find((t) => t.id === id)).filter(
+  (t) => t !== undefined,
+);
 
 export function HomePage() {
   useDocumentTitle('');
@@ -162,12 +96,13 @@ export function HomePage() {
             Chart any NHL player or team in under a minute.
           </h1>
           <p className={styles.lede}>
-            Percentile cards, comparisons, scatter plots and leaderboards, built from public
-            play-by-play data. Every chart downloads as an image and shares as a link.
+            Scatter plots, rankings, beeswarms, trends and percentile grids from any metric, or your
+            own formula. Built from public data; every chart downloads as an image and shares as a
+            link.
           </p>
           <div className={styles.ctas}>
-            <Link className={styles.primary} to="/studio/card">
-              Make a player card
+            <Link className={styles.primary} to="/make">
+              Make a chart
             </Link>
             <Link className={styles.secondary} to="/methodology">
               How the numbers work
@@ -178,18 +113,23 @@ export function HomePage() {
       </section>
 
       <section className={styles.section} aria-labelledby="charts-title">
-        <h2 id="charts-title">Pick a chart</h2>
+        <h2 id="charts-title">Start from a template</h2>
         <ul className={styles.tiles}>
           {CHARTS.map((c) => (
-            <li key={c.to}>
+            <li key={c.id}>
               <Link to={c.to} className={styles.tile}>
-                <Pictogram kind={c.kind} />
+                <span className={styles.pictogram}>
+                  <ChartIcon kind={c.icon} />
+                </span>
                 <span className={styles.tileTitle}>{c.title}</span>
-                <span className={styles.tileBody}>{c.body}</span>
+                <span className={styles.tileBody}>{c.description}</span>
               </Link>
             </li>
           ))}
         </ul>
+        <p>
+          <Link to="/make">See every template</Link>
+        </p>
       </section>
 
       <section className={styles.section} aria-labelledby="sources-title">

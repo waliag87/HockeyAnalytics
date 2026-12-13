@@ -3,7 +3,9 @@
  * of embedding the web fonts (as data URLs) and, for PNG, rasterising on a canvas.
  */
 import displayFontUrl from '@fontsource/big-shoulders-display/files/big-shoulders-display-latin-800-normal.woff2?url';
-import bodyFontUrl from '@fontsource-variable/atkinson-hyperlegible-next/files/atkinson-hyperlegible-next-latin-wght-normal.woff2?url';
+import chart500Url from '@fontsource/barlow-semi-condensed/files/barlow-semi-condensed-latin-500-normal.woff2?url';
+import chart600Url from '@fontsource/barlow-semi-condensed/files/barlow-semi-condensed-latin-600-normal.woff2?url';
+import chart700Url from '@fontsource/barlow-semi-condensed/files/barlow-semi-condensed-latin-700-normal.woff2?url';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
 
@@ -37,11 +39,21 @@ let fontCss: Promise<string> | null = null;
 
 /** @font-face rules with embedded fonts, fetched once per page. */
 export function embeddedFontCss(): Promise<string> {
-  fontCss ??= Promise.all([toDataUrl(displayFontUrl), toDataUrl(bodyFontUrl)])
+  const chart = [
+    [500, chart500Url],
+    [600, chart600Url],
+    [700, chart700Url],
+  ] as const;
+  fontCss ??= Promise.all([toDataUrl(displayFontUrl), ...chart.map(([, url]) => toDataUrl(url))])
     .then(
-      ([display, body]) =>
+      ([display, ...weights]) =>
         `@font-face{font-family:'Big Shoulders Display';font-weight:800;src:url(${display}) format('woff2')}` +
-        `@font-face{font-family:'Atkinson Hyperlegible Next Variable';font-weight:200 800;src:url(${body}) format('woff2')}`,
+        chart
+          .map(
+            ([weight], i) =>
+              `@font-face{font-family:'Barlow Semi Condensed';font-weight:${weight};src:url(${weights[i]}) format('woff2')}`,
+          )
+          .join(''),
     )
     .catch(() => {
       fontCss = null;
@@ -112,4 +124,14 @@ export function downloadBlob(blob: Blob, filename: string): void {
 /** Pixel scale for PNG export: at least 2×, and at least 1600 px wide. */
 export function exportScale(width: number): number {
   return Math.max(2, Math.ceil(1600 / Math.max(width, 1)));
+}
+
+/** Rows of a rendered HTML table as CSV, quoting every cell. */
+export function tableToCsv(table: HTMLTableElement): string {
+  // Spreadsheets read the ASCII hyphen as a minus sign, not the typographic U+2212.
+  const quote = (text: string) =>
+    `"${text.replaceAll('"', '""').replaceAll('\u2212', '-').trim()}"`;
+  return [...table.querySelectorAll('tr')]
+    .map((row) => [...row.querySelectorAll('th, td')].map((c) => quote(c.textContent)).join(','))
+    .join('\r\n');
 }

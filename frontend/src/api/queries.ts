@@ -68,15 +68,21 @@ export interface TeamTableParams {
   metrics: readonly string[];
 }
 
-export function useTeamTable(params: TeamTableParams | null) {
-  return useQuery({
-    queryKey: ['teams', params],
-    queryFn: ({ signal }) =>
+export function teamTableQuery(p: TeamTableParams) {
+  return {
+    queryKey: ['teams', p] as const,
+    queryFn: ({ signal }: { signal: AbortSignal }) =>
       getJson<TeamTable>(
         '/v1/teams',
-        { season: params?.season, situation: params?.situation, metrics: params?.metrics },
+        { season: p.season, situation: p.situation, metrics: p.metrics },
         signal,
       ),
+  };
+}
+
+export function useTeamTable(params: TeamTableParams | null) {
+  return useQuery({
+    ...teamTableQuery(params ?? { season: 0, situation: '5v5', metrics: [] }),
     enabled: params !== null && params.metrics.length > 0,
     placeholderData: keepPreviousData,
   });

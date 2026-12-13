@@ -44,8 +44,14 @@ export function ChartSvg({
       role="img"
       aria-labelledby={`${id}-title`}
       aria-describedby={`${id}-desc`}
-      style={{ display: 'block', height: 'auto', maxWidth: '100%' }}
       fontFamily={theme.fontBody}
+      fontWeight={500}
+      style={{
+        display: 'block',
+        height: 'auto',
+        maxWidth: '100%',
+        fontVariantNumeric: 'tabular-nums',
+      }}
     >
       <title id={`${id}-title`}>{title}</title>
       <desc id={`${id}-desc`}>{summary}</desc>

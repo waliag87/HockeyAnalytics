@@ -16,7 +16,7 @@ for (const scheme of ['light', 'dark'] as const) {
     test('the data table and an open search list pass too', async ({ page }) => {
       await page.goto('/studio/card');
       await settled(page);
-      await page.getByRole('button', { name: 'Show data table' }).click();
+      await page.getByRole('tab', { name: 'Data' }).click();
       await page.getByRole('combobox', { name: 'Player' }).fill('hughes');
       await expect(page.getByRole('option').first()).toBeVisible();
       await expectAccessible(page);
@@ -50,7 +50,7 @@ test('keyboard users can skip to the content and see where focus is', async ({
   isMobile,
 }) => {
   test.skip(isMobile, 'Keyboard navigation is a desktop concern.');
-  await page.goto('/studio/leaderboard');
+  await page.goto('/make?chart=bar');
   await settled(page);
   await page.keyboard.press('Tab');
   const skip = page.getByRole('link', { name: 'Skip to content' });

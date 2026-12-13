@@ -2,7 +2,7 @@ import { headerLayout } from './header';
 import { textWidth, truncate, wrapLines } from './text';
 
 it('estimates text width from glyph averages', () => {
-  expect(textWidth('abcd', 10)).toBeCloseTo(22.4);
+  expect(textWidth('abcd', 10)).toBeCloseTo(20.8);
   expect(textWidth('abcd', 10, 'display')).toBeCloseTo(18.8);
 });
 
@@ -14,7 +14,7 @@ it('wraps words greedily without splitting them', () => {
 
 it('truncates with an ellipsis only when needed', () => {
   expect(truncate('Short', 100, 10)).toBe('Short');
-  expect(truncate('A much longer label than fits', 60, 10)).toBe('A much lo…');
+  expect(truncate('A much longer label than fits', 60, 10)).toBe('A much lon…');
 });
 
 it('lays out a taller header on narrow screens', () => {

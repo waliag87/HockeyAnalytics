@@ -3,11 +3,9 @@
  * here, so screen-reader users get the chart's main finding, not just its shape.
  */
 import type { Card, MetricDef } from '../api/types';
-import { formatValue, ordinal } from '../lib/format';
-import type { LeaderboardRow } from './LeaderboardChart';
+import { ordinal } from '../lib/format';
 import type { CardContext } from './PercentileCard';
 import { POSITION_NOUN } from './positions';
-import type { ScatterPoint } from './ScatterChart';
 
 /** Axes for lower-is-better metrics run backwards, so "better" is always up and right. */
 export const isReversed = (def: MetricDef): boolean => def.polarity === 'lower_is_better';
@@ -84,28 +82,4 @@ export function quadrantCaptions(xDef: MetricDef, yDef: MetricDef) {
     bottomRight: `Better ${xDef.short_label} only`,
     bottomLeft: 'Worse on both',
   };
-}
-
-export function scatterSummary(
-  points: readonly ScatterPoint[],
-  xDef: MetricDef,
-  yDef: MetricDef,
-): string {
-  if (points.length === 0) return 'No data points match these filters.';
-  const best = (key: 'xPct' | 'yPct') =>
-    points.reduce((a, b) => ((b[key] ?? -1) > (a[key] ?? -1) ? b : a));
-  const bx = best('xPct');
-  const by = best('yPct');
-  return `Scatter plot of ${points.length} points: ${xDef.label} across, ${yDef.label} up. Best ${xDef.short_label}: ${bx.name} (${formatValue(bx.x, xDef)}). Best ${yDef.short_label}: ${by.name} (${formatValue(by.y, yDef)}).`;
-}
-
-export function leaderboardSummary(
-  rows: readonly LeaderboardRow[],
-  def: MetricDef,
-  ascending: boolean,
-): string {
-  const first = rows[0];
-  const last = rows.at(-1);
-  if (!first || !last) return 'No rows match these filters.';
-  return `${ascending ? 'Lowest' : 'Highest'} ${rows.length} by ${def.label}. First: ${first.name}, ${formatValue(first.value, def)}. Number ${rows.length}: ${last.name}, ${formatValue(last.value, def)}.`;
 }

@@ -1,0 +1,375 @@
+/* The builder: a settings rail that scrolls on its own, and the chart as the hero. */
+.builder {
+  display: grid;
+  grid-template-columns: 21rem minmax(0, 1fr);
+  gap: var(--s-5);
+  align-items: start;
+}
+
+.rail {
+  position: sticky;
+  top: var(--s-4);
+  max-height: calc(100dvh - 2 * var(--s-4));
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-panel);
+  background: var(--surface);
+}
+
+.rail:focus-visible {
+  outline: 3px solid var(--focus);
+}
+
+.railHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s-3);
+  padding: var(--s-2) var(--s-4);
+  border-bottom: 1px solid var(--line);
+  font-size: var(--t-sm);
+}
+
+.back {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--target);
+  font-weight: 700;
+}
+
+.back::before {
+  content: '‹';
+  margin-right: var(--s-1);
+  font-size: 1.25em;
+  line-height: 1;
+}
+
+.count {
+  color: var(--ink-2);
+  text-align: right;
+}
+
+.section {
+  padding: var(--s-4);
+  border-bottom: 1px solid var(--line);
+}
+
+.section:last-child {
+  border-bottom: 0;
+}
+
+.sectionTitle {
+  margin-bottom: var(--s-3);
+  color: var(--ink-2);
+  font-family: var(--font-body);
+  font-size: var(--t-xs);
+  font-weight: 700;
+  letter-spacing: 0.02em;
+}
+
+.sectionBody {
+  display: grid;
+  gap: var(--s-4);
+}
+
+.pair {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: var(--s-3);
+}
+
+/* Chart type: five picture tiles that work as radio buttons. */
+.types {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: var(--s-1);
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.type {
+  position: relative;
+  display: grid;
+  justify-items: center;
+  gap: 2px;
+  padding: var(--s-2) 2px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-control);
+  color: var(--ink-2);
+  cursor: pointer;
+}
+
+.type input {
+  position: absolute;
+  opacity: 0;
+  inset: 0;
+  margin: 0;
+  cursor: pointer;
+}
+
+.type:hover {
+  background: var(--surface-sunken);
+}
+
+.type:has(input:checked) {
+  border-color: var(--ink);
+  background: var(--surface-raised);
+  color: var(--ink);
+}
+
+.type:has(input:focus-visible) {
+  outline: 3px solid var(--focus);
+  outline-offset: 1px;
+}
+
+.typeIcon svg {
+  display: block;
+  width: 2.5rem;
+  height: 2.25rem;
+}
+
+.typeName {
+  font-size: 0.75rem;
+  font-weight: 700;
+  line-height: 1.15;
+  text-align: center;
+}
+
+.field {
+  display: grid;
+  gap: var(--s-1);
+}
+
+.fieldLabel {
+  font-size: var(--t-sm);
+  font-weight: 700;
+}
+
+.fieldHint {
+  color: var(--ink-2);
+  font-size: var(--t-sm);
+  line-height: 1.4;
+}
+
+.textInput {
+  width: 100%;
+  min-height: var(--target);
+  padding: var(--s-2) var(--s-3);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-control);
+  background: var(--surface);
+  font: inherit;
+  resize: vertical;
+}
+
+.textInput:hover {
+  border-color: var(--ink);
+}
+
+.textInput:focus-visible {
+  outline: 3px solid var(--focus);
+  outline-offset: 1px;
+}
+
+.check {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+  min-height: var(--target);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.check input {
+  width: 1.25rem;
+  height: 1.25rem;
+  accent-color: var(--blueline);
+}
+
+.quiet {
+  justify-self: start;
+  min-height: var(--target);
+  padding: 0 var(--s-3);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-control);
+  background: var(--surface);
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.quiet:hover {
+  border-color: var(--ink);
+}
+
+.swatch {
+  width: 0.875rem;
+  height: 0.875rem;
+  flex: none;
+}
+
+.main {
+  min-width: 0;
+}
+
+.toolField {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s-2);
+  font-size: var(--t-sm);
+  font-weight: 700;
+}
+
+.toolField span {
+  color: var(--ink-2);
+  font-weight: 600;
+}
+
+.toolField select {
+  min-height: var(--target);
+  padding: 0 var(--s-2);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-control);
+  background: var(--surface);
+  font: inherit;
+  font-weight: 500;
+}
+
+.toolField select:focus-visible {
+  outline: 3px solid var(--focus);
+  outline-offset: 1px;
+}
+
+.mobileBar {
+  display: none;
+}
+
+/* Small screens: the chart comes first, with a sticky bar that jumps to the settings. */
+@media (max-width: 60rem) {
+  .builder {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .main {
+    order: -1;
+  }
+
+  .rail {
+    position: static;
+    max-height: none;
+    overflow: visible;
+    scroll-margin-top: var(--s-4);
+  }
+
+  .mobileBar {
+    position: sticky;
+    bottom: 0;
+    z-index: 20;
+    display: flex;
+    justify-content: center;
+    padding: var(--s-2) var(--s-4) calc(var(--s-2) + env(safe-area-inset-bottom));
+    border-top: 1px solid var(--line);
+    background: var(--surface);
+    box-shadow: var(--shadow-pop);
+  }
+
+  .mobileEdit {
+    display: inline-grid;
+    place-items: center;
+    width: 100%;
+    max-width: 24rem;
+    min-height: var(--target);
+    border-radius: var(--radius-control);
+    background: var(--blueline);
+    color: var(--blueline-ink);
+    font-weight: 700;
+    text-decoration: none;
+  }
+}
+
+/* Template gallery: the start screen. */
+.gallery {
+  display: grid;
+  gap: var(--s-6);
+}
+
+.galleryHead {
+  display: grid;
+  gap: var(--s-2);
+  max-width: var(--measure);
+}
+
+.galleryHead h1 {
+  font-size: var(--t-3xl);
+}
+
+.galleryHead p {
+  color: var(--ink-2);
+  font-size: var(--t-lg);
+}
+
+.group {
+  display: grid;
+  gap: var(--s-3);
+}
+
+.group h2 {
+  font-size: var(--t-xl);
+}
+
+.tiles {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(15rem, 1fr));
+  gap: var(--s-4);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.tile {
+  display: grid;
+  align-content: start;
+  gap: var(--s-1);
+  height: 100%;
+  padding: var(--s-3) var(--s-3) var(--s-4);
+  border-radius: var(--radius-panel);
+  color: var(--ink);
+  text-decoration: none;
+}
+
+.tile:hover {
+  background: var(--surface);
+}
+
+.tile:hover .tileTitle {
+  text-decoration: underline;
+  text-underline-offset: 0.15em;
+}
+
+.tileArt {
+  display: grid;
+  place-items: center;
+  aspect-ratio: 3 / 2;
+  margin-bottom: var(--s-2);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-control);
+  background: var(--surface);
+  color: var(--ink);
+}
+
+.tileArt svg {
+  width: 45%;
+  height: auto;
+}
+
+.tileTitle {
+  font-size: var(--t-base);
+  font-weight: 700;
+}
+
+.tileText {
+  color: var(--ink-2);
+  font-size: var(--t-sm);
+  line-height: 1.4;
+}

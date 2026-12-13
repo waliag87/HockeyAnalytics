@@ -1,9 +1,15 @@
 # Iceplot
 
-Iceplot is a studio for making public-data hockey charts: percentile player cards,
-player comparisons, scatter plots and leaderboards, in the style made popular by
-public hockey analysts. Every chart downloads as a PNG or SVG, comes with an accessible
-data table, and is fully described by its URL, so a copied link reproduces it exactly.
+Iceplot is a studio for making public-data hockey charts, in the style made popular by
+public hockey analysts. The **chart builder** (`/make`) draws scatter plots, ranked bars,
+beeswarms, season-by-season trends and percentile grids from any skater or team metric,
+or from your own formula that combines two metrics. Start from a template, then change
+the chart type, metrics, filters, highlighted players, colours, canvas size and text.
+Percentile player cards and side-by-side player comparisons have their own pages.
+
+Every chart downloads as a PNG (at a fixed social, phone or article size), an SVG or a
+CSV, comes with an accessible data table, and is fully described by its URL, so a copied
+link reproduces it exactly.
 With a free account (a username and a password, no email), charts can be saved to
 **My charts** and reopened later.
 
@@ -115,9 +121,27 @@ as "blocked" rather than retrying, and can cache every download on disk.
 The in-app Methodology page includes a generated glossary of all 39 skater and 19 team
 metrics.
 
+## The chart builder
+
+| Chart | Shows | Extras |
+| --- | --- | --- |
+| Scatter | Two metrics against each other | Size by a metric, colour by position or by a metric's percentile, line of best fit, median lines |
+| Ranked bars | The top or bottom 10 to 50 in one metric | Values or percentiles; picks outside the cut keep their true rank |
+| Beeswarm | Where everyone sits in one metric | Forwards and defence on separate rows |
+| Trend | One metric across every loaded season | Up to four lines; with none picked, the latest leaders |
+| Grid | Percentiles across up to 12 metrics | Pick the rows, or take the top N |
+
+Any metric slot also takes a formula, written `op:a:b` in the URL (`div`, `sub`, `add`,
+`mul`), for example `metric=sub:goals_per60:ixg_per60` for finishing above expected. The
+first four highlighted players or teams get their own colours from a colour-vision-safe
+palette; everyone else stays in the background. Charts are laid out on a fixed artboard
+(16:9, 4:5, square, article width or fit screen) and export at twice that size. Links to
+the retired `/studio/scatter` and `/studio/leaderboard` pages redirect to the matching
+builder chart.
+
 ## Accounts and saved charts
 
-A saved chart is its studio and its URL query string, so it reopens exactly as it was
+A saved chart is its page and its URL query string, so it reopens exactly as it was
 saved. Saving the same settings again renames the existing entry instead of adding a
 duplicate. An account holds up to 500 charts.
 
@@ -175,8 +199,9 @@ The studio targets WCAG 2.2 AA:
 
 - Every chart is an SVG with a title and a written summary of its main finding, plus a
   semantic data table (caption, column and row headers) one button away.
-- The scatter plot can be explored with arrow keys, Home and End; each point is announced
-  in a live region, and Enter highlights it.
+- Every builder chart can be explored with arrow keys, Home and End; each mark is
+  announced in a live region, and Enter highlights it. The Chart and Data views are ARIA
+  tabs, and the download choices are a disclosure that Escape closes.
 - Compared players differ by marker shape as well as colour, and charts use direct labels,
   so no information depends on colour alone. The palettes were checked for colour-vision
   deficiencies, and text and control contrast is asserted in unit tests.
@@ -226,9 +251,10 @@ backend/
   crates/iceplot-server    axum API, accounts (SQLite), snapshot store, ingest and refresh, the `iceplot` CLI
 frontend/
   src/api                  typed API client and TanStack Query hooks
-  src/charts               SVG chart components and their text alternatives
+  src/builder              chart builder: URL spec, formulas, chart models, the five chart types
+  src/charts               shared SVG chart parts, card and compare charts, text alternatives
   src/components           layout, form controls, chart frame (export, share, data table)
-  src/pages                home, the four studios, methodology, sign-in, My charts, account
+  src/pages                home, chart builder and templates, card and compare, methodology, sign-in, My charts, account
   src/lib                  URL state, formatting, colour and export helpers
   tests/e2e                Playwright tests against the real server
 ```

@@ -2,9 +2,12 @@ import { useCallback, useEffect, useMemo } from 'react';
 import { useLocation, useNavigate } from 'react-router';
 import type { Catalog } from '../../api/types';
 
-/** URLSearchParams escapes commas; lists read better (and copy better) without that. */
+/**
+ * URLSearchParams escapes commas and colons; lists and formulas (`sub:a:b`) read and
+ * copy better without that, and both are legal in a query string.
+ */
 function prettySearch(params: URLSearchParams): string {
-  const text = params.toString().replaceAll('%2C', ',');
+  const text = params.toString().replaceAll('%2C', ',').replaceAll('%3A', ':');
   return text ? `?${text}` : '';
 }
 

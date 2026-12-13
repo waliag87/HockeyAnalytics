@@ -15,8 +15,8 @@ interface SelectFieldProps<T extends string> {
   label: string;
   value: T;
   onChange: (value: T) => void;
-  options?: Option<T>[];
-  groups?: OptionGroup<T>[];
+  options?: Option<T>[] | undefined;
+  groups?: OptionGroup<T>[] | undefined;
   hint?: ReactNode;
 }
 

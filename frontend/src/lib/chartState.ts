@@ -19,9 +19,9 @@ export type ChartKind = 'card' | 'compare' | 'scatter' | 'leaderboard';
 export const MAX_CARD_METRICS = 14;
 export const MAX_COMPARE_PLAYERS = 3;
 export const LEADERBOARD_SIZES = [10, 15, 20, 25] as const;
-const POSITIONS: readonly PositionFilter[] = ['all', 'F', 'D', 'C', 'L', 'R'];
+export const POSITIONS: readonly PositionFilter[] = ['all', 'F', 'D', 'C', 'L', 'R'];
 
-interface BaseState {
+export interface BaseState {
   season: number;
   situation: Situation;
   /** Minimum minutes of ice time; `null` means "use the season's suggestion". */
@@ -36,24 +36,6 @@ export interface CardState extends BaseState {
 export interface CompareState extends BaseState {
   players: number[];
   metrics: string[];
-}
-
-export interface ScatterState extends BaseState {
-  entity: Entity;
-  x: string;
-  y: string;
-  position: PositionFilter;
-  /** Team codes or player ids to emphasise. */
-  highlight: string[];
-}
-
-export interface LeaderboardState extends BaseState {
-  entity: Entity;
-  metric: string;
-  position: PositionFilter;
-  team: string | null;
-  count: number;
-  order: 'desc' | 'asc';
 }
 
 // ---------------------------------------------------------------------------
@@ -85,12 +67,12 @@ function readMinToi(params: URLSearchParams): number | null {
   return Number.isFinite(value) && value >= 0 && value <= 5000 ? Math.round(value) : null;
 }
 
-function readBase(params: URLSearchParams, catalog: Catalog): BaseState {
+export function readBase(params: URLSearchParams, catalog: Catalog): BaseState {
   const season = readSeason(params, catalog);
   return { season, situation: readSituation(params, catalog, season), minToi: readMinToi(params) };
 }
 
-function readList(params: URLSearchParams, key: string): string[] {
+export function readList(params: URLSearchParams, key: string): string[] {
   return (params.get(key) ?? '')
     .split(',')
     .map((s) => s.trim())
@@ -116,7 +98,7 @@ function readMetricList(
   return raw.length > 0 && metrics.length === 0 ? [...fallback] : metrics;
 }
 
-function readIds(params: URLSearchParams, key: string, max: number): number[] {
+export function readIds(params: URLSearchParams, key: string, max: number): number[] {
   return [
     ...new Set(
       readList(params, key)
@@ -126,22 +108,12 @@ function readIds(params: URLSearchParams, key: string, max: number): number[] {
   ].slice(0, max);
 }
 
-function readMetric(
-  params: URLSearchParams,
-  key: string,
-  defs: readonly MetricDef[],
-  fallback: string,
-): string {
-  const wanted = params.get(key);
-  return defs.some((d) => d.id === wanted) ? (wanted as string) : fallback;
-}
-
-function readEntity(params: URLSearchParams, fallback: Entity): Entity {
+export function readEntity(params: URLSearchParams, fallback: Entity): Entity {
   const wanted = params.get('entity');
   return wanted === 'skaters' || wanted === 'teams' ? wanted : fallback;
 }
 
-function readPosition(params: URLSearchParams): PositionFilter {
+export function readPosition(params: URLSearchParams): PositionFilter {
   const wanted = params.get('pos') as PositionFilter | null;
   return wanted && POSITIONS.includes(wanted) ? wanted : 'all';
 }
@@ -158,21 +130,21 @@ export function effectiveMinToi(state: BaseState, catalog: Catalog): number {
 // ---------------------------------------------------------------------------
 // Writers
 
-function writeBase(state: BaseState): Record<string, string> {
+export function writeBase(state: BaseState): Record<string, string> {
   const out: Record<string, string> = { season: String(state.season), sit: state.situation };
   if (state.minToi !== null) out.min = String(state.minToi);
   return out;
 }
 
 /** Builds parameters in a fixed order. `undefined` is left out; an empty string is kept. */
-function toParams(record: Record<string, string | undefined>): URLSearchParams {
+export function toParams(record: Record<string, string | undefined>): URLSearchParams {
   const params = new URLSearchParams();
   for (const [key, value] of Object.entries(record))
     if (value !== undefined) params.set(key, value);
   return params;
 }
 
-const listOrNothing = (items: readonly (string | number)[]) =>
+export const listOrNothing = (items: readonly (string | number)[]) =>
   items.length > 0 ? items.join(',') : undefined;
 
 // ---------------------------------------------------------------------------
@@ -220,71 +192,5 @@ export function writeCompare(state: CompareState): URLSearchParams {
     ...writeBase(state),
     players: listOrNothing(state.players),
     metrics: state.metrics.join(','),
-  });
-}
-
-const SCATTER_DEFAULTS = { x: 'xgf_per60', y: 'xga_per60' } as const;
-
-export function readScatter(params: URLSearchParams, catalog: Catalog): ScatterState {
-  const entity = readEntity(params, 'teams');
-  const defs = metricsFor(catalog, entity);
-  const fallbackX = defs.some((d) => d.id === SCATTER_DEFAULTS.x)
-    ? SCATTER_DEFAULTS.x
-    : (defs[0]?.id ?? '');
-  const fallbackY = defs.some((d) => d.id === SCATTER_DEFAULTS.y)
-    ? SCATTER_DEFAULTS.y
-    : (defs[1]?.id ?? fallbackX);
-  return {
-    ...readBase(params, catalog),
-    entity,
-    x: readMetric(params, 'x', defs, fallbackX),
-    y: readMetric(params, 'y', defs, fallbackY),
-    position: entity === 'teams' ? 'all' : readPosition(params),
-    highlight: [...new Set(readList(params, 'hl'))].slice(0, 12),
-  };
-}
-
-export function writeScatter(state: ScatterState): URLSearchParams {
-  return toParams({
-    entity: state.entity,
-    ...writeBase(state),
-    x: state.x,
-    y: state.y,
-    pos: state.entity === 'skaters' && state.position !== 'all' ? state.position : undefined,
-    hl: listOrNothing(state.highlight),
-  });
-}
-
-export function readLeaderboard(params: URLSearchParams, catalog: Catalog): LeaderboardState {
-  const entity = readEntity(params, 'skaters');
-  const defs = metricsFor(catalog, entity);
-  const fallback = entity === 'teams' ? 'xgf_pct' : 'points_per60';
-  const count = Number(params.get('n'));
-  const team = params.get('team');
-  return {
-    ...readBase(params, catalog),
-    entity,
-    metric: readMetric(
-      params,
-      'metric',
-      defs,
-      defs.some((d) => d.id === fallback) ? fallback : (defs[0]?.id ?? ''),
-    ),
-    position: entity === 'teams' ? 'all' : readPosition(params),
-    team: entity === 'skaters' && team && catalog.teams.some((t) => t.code === team) ? team : null,
-    count: (LEADERBOARD_SIZES as readonly number[]).includes(count) ? count : 15,
-    order: params.get('order') === 'asc' ? 'asc' : 'desc',
-  };
-}
-
-export function writeLeaderboard(state: LeaderboardState): URLSearchParams {
-  return toParams({
-    entity: state.entity,
-    ...writeBase(state),
-    metric: state.metric,
-    pos: state.entity === 'skaters' && state.position !== 'all' ? state.position : undefined,
-    team: state.team ?? undefined,
-    n: String(state.count),
-    order: state.order === 'asc' ? 'asc' : undefined,
   });
 }

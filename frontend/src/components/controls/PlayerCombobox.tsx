@@ -12,6 +12,12 @@ interface Props {
   exclude?: readonly number[];
   hint?: string;
   disabled?: boolean;
+  /**
+   * The name of the player the field currently stands for (a single-choice field such
+   * as the card's player). Shown while the field is idle, and selected on focus so
+   * typing replaces it.
+   */
+  selected?: string | undefined;
 }
 
 const POSITION_NAMES: Record<PlayerInfo['position'], string> = {
@@ -33,6 +39,7 @@ export function PlayerCombobox({
   exclude = [],
   hint,
   disabled = false,
+  selected,
 }: Props) {
   const id = useId();
   const listId = `${id}-list`;
@@ -41,16 +48,17 @@ export function PlayerCombobox({
   const [text, setText] = useState('');
   const [open, setOpen] = useState(false);
   const [active, setActive] = useState(-1);
+  const [editing, setEditing] = useState(false);
   const query = useDebouncedValue(text, 150);
   const search = usePlayerSearch(season, query);
 
   const results = (search.data?.results ?? []).filter((p) => !exclude.includes(p.id));
-  const searching = query.trim().length >= 2;
+  const searching = query.trim().length >= 2 && query !== selected;
   const expanded = open && searching && !search.isPending;
 
   const choose = (player: PlayerInfo) => {
     onSelect(player);
-    setText('');
+    setText(selected === undefined ? '' : player.name);
     setOpen(false);
     setActive(-1);
   };
@@ -81,7 +89,7 @@ export function PlayerCombobox({
           setOpen(false);
           setActive(-1);
         } else {
-          setText('');
+          setText(selected ?? '');
         }
         break;
     }
@@ -115,15 +123,26 @@ export function PlayerCombobox({
           aria-controls={listId}
           aria-activedescendant={expanded && active >= 0 ? `${id}-opt-${active}` : undefined}
           aria-describedby={hint ? hintId : undefined}
-          value={text}
+          value={editing || selected === undefined ? text : selected}
           onChange={(e) => {
             setText(e.target.value);
             setOpen(true);
             setActive(-1);
           }}
           onKeyDown={onKeyDown}
-          onBlur={() => setOpen(false)}
-          onFocus={() => setOpen(true)}
+          onBlur={() => {
+            setOpen(false);
+            setEditing(false);
+          }}
+          onFocus={(e) => {
+            setEditing(true);
+            if (selected === undefined) {
+              setOpen(true);
+            } else {
+              setText(selected);
+              e.currentTarget.select();
+            }
+          }}
         />
         <ul
           id={listId}

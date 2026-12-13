@@ -164,9 +164,9 @@ export function MyChartsPage() {
     body = (
       <EmptyState title="No saved charts yet">
         <p>
-          Build a chart in any studio, then choose <strong>Save to My charts</strong> under it.
-          Start with a <Link to="/studio/card">player card</Link> or a{' '}
-          <Link to="/studio/scatter">scatter plot</Link>.
+          Make a chart, then choose <strong>Save</strong> above it. Start with a{' '}
+          <Link to="/studio/card">player card</Link> or a{' '}
+          <Link to="/make">chart from a template</Link>.
         </p>
       </EmptyState>
     );

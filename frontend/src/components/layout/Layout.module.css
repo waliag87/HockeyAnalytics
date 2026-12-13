@@ -130,6 +130,8 @@
 .themeToggle {
   display: inline-flex;
   align-items: center;
+  justify-content: center;
+  min-width: var(--target);
   gap: var(--s-2);
   min-height: var(--target);
   padding: 0 var(--s-3);
@@ -185,14 +187,43 @@
     padding-top: var(--s-5);
   }
 
-  /* Links wrap onto a second row rather than scrolling out of sight. */
+  /* One compact row for the wordmark and tools, then the links on a single row that
+     scrolls sideways, so the page content starts near the top of the screen. */
+  .bar {
+    padding-block: var(--s-2) 0;
+    row-gap: 0;
+    justify-content: space-between;
+  }
+
+  .wordmark {
+    font-size: 1.5rem;
+  }
+
   .nav {
     order: 3;
     flex-basis: 100%;
     min-width: 0;
+    margin-inline: calc(-1 * var(--s-4));
+  }
+
+  .navList {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    padding-inline: var(--s-2);
+    scrollbar-width: none;
   }
 
   .navLink {
+    white-space: nowrap;
+  }
+
+  /* The theme button keeps its name for assistive technology; only the icon shows. */
+  .toggleLabel {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
     white-space: nowrap;
   }
 }

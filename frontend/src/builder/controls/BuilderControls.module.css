@@ -1,0 +1,248 @@
+.metricField {
+  display: grid;
+  gap: var(--s-1);
+}
+
+.disclosure {
+  justify-self: start;
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--target);
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--blueline);
+  font: inherit;
+  font-size: var(--t-sm);
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.disclosure::before {
+  content: '+';
+  display: inline-grid;
+  place-items: center;
+  width: 1.1rem;
+  height: 1.1rem;
+  margin-right: var(--s-2);
+  border: 1.5px solid currentColor;
+  border-radius: 4px;
+  font-size: 0.8rem;
+  line-height: 1;
+}
+
+.disclosure[aria-expanded='true']::before {
+  content: '−';
+}
+
+.disclosure:disabled {
+  color: var(--ink-2);
+  cursor: not-allowed;
+}
+
+.disclosure:focus-visible {
+  outline: 3px solid var(--focus);
+  outline-offset: 2px;
+}
+
+.formula {
+  display: grid;
+  gap: var(--s-3);
+  padding: var(--s-3);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-control);
+  background: var(--surface-raised);
+}
+
+.ops {
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.opsLegend {
+  margin-bottom: var(--s-1);
+  font-size: var(--t-sm);
+  font-weight: 700;
+}
+
+.opRow {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: var(--s-1);
+}
+
+.op {
+  position: relative;
+  display: grid;
+  place-items: center;
+  min-height: var(--target);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-control);
+  background: var(--surface);
+  font-size: 1.25rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.op input {
+  position: absolute;
+  inset: 0;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.op:has(input:checked) {
+  border-color: var(--ink);
+  background: var(--ink);
+  color: var(--surface);
+}
+
+.op:has(input:focus-visible) {
+  outline: 3px solid var(--focus);
+  outline-offset: 1px;
+}
+
+.preview {
+  font-size: var(--t-sm);
+}
+
+.formulaActions {
+  display: flex;
+  gap: var(--s-2);
+}
+
+.primary,
+.quiet {
+  min-height: var(--target);
+  padding: 0 var(--s-4);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-control);
+  background: var(--surface);
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.primary {
+  border-color: var(--blueline);
+  background: var(--blueline);
+  color: var(--blueline-ink);
+}
+
+.primary:disabled {
+  cursor: not-allowed;
+  opacity: 0.6;
+}
+
+.note {
+  color: var(--danger);
+  font-size: var(--t-sm);
+  font-weight: 700;
+}
+
+.list {
+  display: grid;
+  gap: var(--s-2);
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.legend {
+  font-size: var(--t-sm);
+  font-weight: 700;
+}
+
+.hint {
+  color: var(--ink-2);
+  font-size: var(--t-sm);
+}
+
+.items {
+  display: grid;
+  /* One shrinkable column: an implicit track would size to the longest label. */
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--s-1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  counter-reset: column;
+}
+
+.item {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding-left: var(--s-2);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-control);
+  background: var(--surface-raised);
+  counter-increment: column;
+}
+
+.itemLabel {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  font-size: var(--t-sm);
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.itemLabel::before {
+  content: counter(column) '. ';
+  color: var(--ink-2);
+  font-variant-numeric: tabular-nums;
+}
+
+.iconButton {
+  display: grid;
+  place-items: center;
+  width: var(--target);
+  height: var(--target);
+  flex: none;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-control);
+  background: none;
+  color: var(--ink-2);
+  cursor: pointer;
+}
+
+.iconButton:hover:not(:disabled) {
+  background: var(--surface-sunken);
+  color: var(--ink);
+}
+
+.iconButton:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+
+.iconButton:focus-visible {
+  outline: 3px solid var(--focus);
+  outline-offset: -3px;
+}
+
+.iconButton svg {
+  width: 1.1rem;
+  height: 1.1rem;
+}
+
+.select {
+  width: 100%;
+  min-height: var(--target);
+  padding: 0 var(--s-3);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-control);
+  background: var(--surface);
+  font: inherit;
+}
+
+.select:focus-visible {
+  outline: 3px solid var(--focus);
+  outline-offset: 1px;
+}

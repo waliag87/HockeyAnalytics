@@ -1,4 +1,11 @@
-import { embeddedFontCss, exportScale, serializeSvg, slugify, svgToPng } from './exportChart';
+import {
+  embeddedFontCss,
+  exportScale,
+  serializeSvg,
+  slugify,
+  svgToPng,
+  tableToCsv,
+} from './exportChart';
 
 it('slugifies titles, stripping accents and punctuation', () => {
   expect(slugify('Tim Stützle, 2026–27 (5-on-5)')).toBe('tim-stutzle-2026-27-5-on-5');
@@ -71,4 +78,11 @@ it('embeds no fonts (rather than failing the export) when fonts cannot be fetche
   vi.spyOn(globalThis, 'fetch').mockRejectedValue(new Error('offline'));
   await expect(embeddedFontCss()).resolves.toBe('');
   vi.restoreAllMocks();
+});
+
+it('writes tables as CSV that spreadsheets read as numbers', () => {
+  const table = document.createElement('table');
+  table.innerHTML =
+    '<tr><th>Team</th><th>GSAx</th></tr><tr><th>Say "hi"</th><td>\u22121.5</td></tr>';
+  expect(tableToCsv(table)).toBe('"Team","GSAx"\r\n"Say ""hi""","-1.5"');
 });

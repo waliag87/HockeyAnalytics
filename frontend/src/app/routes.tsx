@@ -1,4 +1,5 @@
-import type { RouteObject } from 'react-router';
+import { redirect, type RouteObject } from 'react-router';
+import { legacyBuilderSearch } from '../builder/describe';
 import { Layout } from '../components/layout/Layout';
 import { HomePage } from '../pages/HomePage';
 import { NotFoundPage } from '../pages/NotFoundPage';
@@ -28,16 +29,22 @@ export const routes: RouteObject[] = [
         }),
       },
       {
-        path: 'studio/scatter',
+        path: 'make',
         lazy: async () => ({
-          Component: (await import('../pages/studio/ScatterStudio')).ScatterStudio,
+          Component: (await import('../pages/builder/BuilderPage')).BuilderPage,
         }),
+      },
+      // The scatter and leaderboard studios became builder templates; old links and
+      // saved charts still open, with their settings carried across.
+      {
+        path: 'studio/scatter',
+        loader: ({ request }) =>
+          redirect(`/make${legacyBuilderSearch('scatter', new URL(request.url).search)}`),
       },
       {
         path: 'studio/leaderboard',
-        lazy: async () => ({
-          Component: (await import('../pages/studio/LeaderboardStudio')).LeaderboardStudio,
-        }),
+        loader: ({ request }) =>
+          redirect(`/make${legacyBuilderSearch('leaderboard', new URL(request.url).search)}`),
       },
       {
         path: 'methodology',

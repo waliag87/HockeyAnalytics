@@ -2,11 +2,17 @@
 import { interpolateLab } from 'd3-interpolate';
 import { scaleLinear } from 'd3-scale';
 
-function channels(hex: string): [number, number, number] {
-  const match = /^#?([0-9a-f]{6})$/i.exec(hex.trim());
-  if (!match?.[1]) throw new Error(`Expected a #rrggbb colour, got "${hex}"`);
-  const n = parseInt(match[1], 16);
-  return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+/** Red, green and blue from `#rrggbb` or `rgb(r, g, b)` (what d3 interpolators return). */
+function channels(colour: string): [number, number, number] {
+  const text = colour.trim();
+  const hex = /^#?([0-9a-f]{6})$/i.exec(text);
+  if (hex?.[1]) {
+    const n = parseInt(hex[1], 16);
+    return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+  }
+  const rgb = /^rgb\(\s*(\d{1,3})\s*,\s*(\d{1,3})\s*,\s*(\d{1,3})\s*\)$/i.exec(text);
+  if (rgb) return [Number(rgb[1]), Number(rgb[2]), Number(rgb[3])];
+  throw new Error(`Expected a #rrggbb or rgb() colour, got "${colour}"`);
 }
 
 /** Relative luminance as defined by WCAG 2. */
@@ -31,7 +37,8 @@ export function readableInk(background: string, dark: string, light: string): st
 
 /**
  * Diverging percentile scale: blue for low, neutral at the median, red for high.
- * `stops` are the colours at percentiles 0, 25, 50, 75 and 100.
+ * `stops` are the colours at percentiles 0, 25, 50, 75 and 100, interpolated in Lab:
+ * HCL would swing the red half through purple on its way to the grey midpoint.
  */
 export function percentileScale(stops: readonly string[]): (percentile: number) => string {
   const scale = scaleLinear<string>()

@@ -58,7 +58,7 @@ describe('ChartFrame saving', () => {
     seedAccount('sam');
     const user = userEvent.setup();
     renderFrame();
-    await user.click(await screen.findByRole('button', { name: 'Save to My charts' }));
+    await user.click(await screen.findByRole('button', { name: 'Save' }));
     expect(await screen.findByRole('status')).toHaveTextContent(
       'Saved “Connor McDavid card” to My charts.',
     );
@@ -83,7 +83,7 @@ describe('ChartFrame saving', () => {
     );
     const user = userEvent.setup();
     renderFrame();
-    await user.click(await screen.findByRole('button', { name: 'Save to My charts' }));
+    await user.click(await screen.findByRole('button', { name: 'Save' }));
     expect(await screen.findByRole('status')).toHaveTextContent(
       'Could not save the chart. You have 500 saved charts.',
     );
@@ -92,20 +92,57 @@ describe('ChartFrame saving', () => {
 });
 
 describe('ChartFrame', () => {
-  it('renders the chart at the measured width and toggles an accessible data table', async () => {
+  it('renders the chart at the measured width and switches to an accessible data tab', async () => {
+    const user = userEvent.setup();
     const { container } = renderFrame();
     expect(screen.getByRole('img', { name: 'Chart' })).toHaveAttribute('viewBox', '0 0 960 300');
-    const toggle = screen.getByRole('button', { name: 'Show data table' });
-    expect(toggle).toHaveAttribute('aria-expanded', 'false');
-    await userEvent.click(toggle);
-    expect(screen.getByRole('button', { name: 'Hide data table' })).toHaveAttribute(
-      'aria-expanded',
-      'true',
-    );
+    const chartTab = screen.getByRole('tab', { name: 'Chart' });
+    const dataTab = screen.getByRole('tab', { name: 'Data' });
+    expect(chartTab).toHaveAttribute('aria-selected', 'true');
+    expect(screen.queryByRole('table', { name: 'Goals by player' })).not.toBeInTheDocument();
+    await user.click(dataTab);
+    expect(dataTab).toHaveAttribute('aria-selected', 'true');
     const tableEl = screen.getByRole('table', { name: 'Goals by player' });
     expect(tableEl).toBeVisible();
     expect(screen.getByRole('rowheader', { name: 'Connor McDavid' })).toBeInTheDocument();
     await expectNoAxeViolations(container);
+    await user.keyboard('{ArrowLeft}');
+    expect(chartTab).toHaveFocus();
+    expect(chartTab).toHaveAttribute('aria-selected', 'true');
+    await user.keyboard('{End}');
+    expect(dataTab).toHaveFocus();
+  });
+
+  it('opens and closes the download choices from the keyboard', async () => {
+    const user = userEvent.setup();
+    renderFrame();
+    const button = screen.getByRole('button', { name: 'Download' });
+    expect(button).toHaveAttribute('aria-expanded', 'false');
+    await user.click(button);
+    expect(button).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.getByRole('button', { name: /PNG image/ })).toBeVisible();
+    await user.keyboard('{Escape}');
+    expect(button).toHaveAttribute('aria-expanded', 'false');
+    expect(button).toHaveFocus();
+  });
+
+  it('downloads the table as CSV', async () => {
+    const created: Blob[] = [];
+    Object.assign(URL, {
+      createObjectURL: vi.fn((blob: Blob) => {
+        created.push(blob);
+        return 'blob:x';
+      }),
+      revokeObjectURL: vi.fn(),
+    });
+    vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => undefined);
+    const user = userEvent.setup();
+    renderFrame();
+    await user.click(screen.getByRole('button', { name: 'Download' }));
+    await user.click(screen.getByRole('button', { name: /CSV data/ }));
+    expect(screen.getByRole('status')).toHaveTextContent('Downloaded connor-mcdavid-card.csv.');
+    await expect(created[0]!.text()).resolves.toBe('"Player","G"\r\n"Connor McDavid","30"');
+    vi.restoreAllMocks();
   });
 
   it('copies the share link and confirms it', async () => {
@@ -135,7 +172,8 @@ describe('ChartFrame', () => {
       .spyOn(HTMLAnchorElement.prototype, 'click')
       .mockImplementation(() => undefined);
     renderFrame();
-    await userEvent.click(screen.getByRole('button', { name: 'Download SVG' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Download' }));
+    await userEvent.click(screen.getByRole('button', { name: /SVG vector/ }));
     await waitFor(() =>
       expect(screen.getByRole('status')).toHaveTextContent('Downloaded connor-mcdavid-card.svg.'),
     );

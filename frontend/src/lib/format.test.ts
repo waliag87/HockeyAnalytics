@@ -27,7 +27,7 @@ describe('formatValue', () => {
     expect(formatValue(3.21, metric({ id: 'rel_xgf_pct', unit: 'percent', precision: 1 }))).toBe(
       '+3.2%',
     );
-    expect(formatValue(-0.5, metric({ id: 'gsax', precision: 1 }))).toBe('-0.5');
+    expect(formatValue(-0.5, metric({ id: 'gsax', precision: 1 }))).toBe('\u22120.5');
     expect(formatValue(0, metric({ id: 'gsax', precision: 1 }))).toBe('0.0');
   });
 

@@ -13,6 +13,7 @@
 !/data/.gitkeep
 
 # Local tooling
+/.cache/
 .DS_Store
 *.log
 .env

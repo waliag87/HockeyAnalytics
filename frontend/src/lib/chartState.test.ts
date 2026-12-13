@@ -1,15 +1,5 @@
 import { catalog } from '../test/fixtures';
-import {
-  effectiveMinToi,
-  readCard,
-  readCompare,
-  readLeaderboard,
-  readScatter,
-  writeCard,
-  writeCompare,
-  writeLeaderboard,
-  writeScatter,
-} from './chartState';
+import { effectiveMinToi, readCard, readCompare, writeCard, writeCompare } from './chartState';
 
 const q = (s: string) => new URLSearchParams(s);
 
@@ -64,52 +54,6 @@ describe('compare state', () => {
     const state = readCompare(q('players=1,2,2,3,4'), catalog);
     expect(state.players).toEqual([1, 2, 3]);
     expect(readCompare(writeCompare(state), catalog)).toEqual(state);
-  });
-});
-
-describe('scatter state', () => {
-  it('defaults to the classic team xGF/60 versus xGA/60 plot', () => {
-    expect(readScatter(q(''), catalog)).toMatchObject({
-      entity: 'teams',
-      x: 'xgf_per60',
-      y: 'xga_per60',
-      position: 'all',
-    });
-  });
-
-  it('validates metrics against the entity', () => {
-    const state = readScatter(q('entity=teams&x=gsax&y=rel_xgf_pct&pos=D'), catalog);
-    expect(state).toMatchObject({ x: 'gsax', y: 'xga_per60', position: 'all' });
-    const skaters = readScatter(q('entity=skaters&x=rel_xgf_pct&pos=D&hl=1,1,2'), catalog);
-    expect(skaters).toMatchObject({ x: 'rel_xgf_pct', position: 'D', highlight: ['1', '2'] });
-    expect(readScatter(writeScatter(skaters), catalog)).toEqual(skaters);
-  });
-});
-
-describe('leaderboard state', () => {
-  it('validates team, size and order', () => {
-    const state = readLeaderboard(q('team=XXX&n=7&order=sideways'), catalog);
-    expect(state).toMatchObject({
-      entity: 'skaters',
-      metric: 'points_per60',
-      team: null,
-      count: 15,
-      order: 'desc',
-    });
-    const valid = readLeaderboard(q('team=TOR&n=25&order=asc&pos=F&metric=goals_per60'), catalog);
-    expect(valid).toMatchObject({ team: 'TOR', count: 25, order: 'asc', position: 'F' });
-    expect(readLeaderboard(writeLeaderboard(valid), catalog)).toEqual(valid);
-  });
-
-  it('drops skater-only filters for teams', () => {
-    const state = readLeaderboard(q('entity=teams&team=TOR&pos=D'), catalog);
-    expect(state).toMatchObject({
-      entity: 'teams',
-      metric: 'xgf_pct',
-      team: null,
-      position: 'all',
-    });
-    expect(writeLeaderboard(state).has('team')).toBe(false);
   });
 });
 

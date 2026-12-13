@@ -10,12 +10,15 @@ const SIGNED = new Set([
   'penalty_diff_per60',
 ]);
 
+/** Negative numbers take a true minus sign (U+2212), the width of the plus sign. */
 function number(value: number, decimals: number, signed = false): string {
   return new Intl.NumberFormat('en-CA', {
     minimumFractionDigits: decimals,
     maximumFractionDigits: decimals,
     signDisplay: signed ? 'exceptZero' : 'auto',
-  }).format(value);
+  })
+    .format(value)
+    .replace('-', '\u2212');
 }
 
 /** Minutes as `m:ss`, the way hockey reports average ice time. */
