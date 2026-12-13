@@ -9,7 +9,7 @@ use clap::{Parser, Subcommand};
 use iceplot_core::Season;
 use iceplot_server::accounts::{Accounts, AccountsConfig};
 use iceplot_server::refresh::{self, RefreshConfig};
-use iceplot_server::session::{AuthState, CookiePolicy};
+use iceplot_server::session::{AuthState, CookiePolicy, DEFAULT_CLIENT_ATTEMPTS};
 use iceplot_server::store::load_dir;
 use iceplot_server::{AppConfig, AppState, Store, router};
 use iceplot_sources::{Fetch, PoliteClient, PoliteClientConfig, SavedPages, SourceKind, nst};
@@ -56,6 +56,9 @@ enum Command {
         /// limiting. Set this only when a reverse proxy sits in front of the server.
         #[arg(long, env = "ICEPLOT_TRUST_FORWARDED_FOR")]
         trust_forwarded_for: bool,
+        /// Sign-in and sign-up attempts one client address may make per 15 minutes.
+        #[arg(long, env = "ICEPLOT_CLIENT_ATTEMPTS", default_value_t = DEFAULT_CLIENT_ATTEMPTS)]
+        client_attempts: u32,
     },
     /// Download seasons and write snapshot files.
     Ingest {
@@ -134,6 +137,7 @@ async fn main() -> anyhow::Result<()> {
             db,
             insecure_cookies,
             trust_forwarded_for,
+            client_attempts,
         } => {
             let dataset = load_dir(&data_dir)?;
             if dataset.is_empty() {
@@ -165,7 +169,7 @@ async fn main() -> anyhow::Result<()> {
                 .with_context(|| format!("opening the accounts database {}", db.display()))?;
             let auth = AuthState {
                 trust_forwarded_for,
-                ..AuthState::new(accounts, cookie)
+                ..AuthState::new(accounts, cookie).with_client_attempts(client_attempts)
             };
             let app = router(
                 AppState { store, auth },

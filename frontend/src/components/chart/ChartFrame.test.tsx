@@ -1,8 +1,12 @@
+import { http, HttpResponse } from 'msw';
+import { server } from '../../test/server';
 import { screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { ApiError } from '../../api/client';
 import { expectNoAxeViolations } from '../../test/axe';
 import { renderWithProviders } from '../../test/render';
+import { savedCharts, seedAccount } from '../../test/accountsFake';
+import { createMemoryRouter, RouterProvider } from 'react-router';
 import { EmptyState, ErrorState, Loading } from '../status/Status';
 import { ChartFrame } from './ChartFrame';
 import { DataTable } from './DataTable';
@@ -19,17 +23,73 @@ const table = (
   />
 );
 
-function renderFrame() {
-  return renderWithProviders(
-    <ChartFrame filename="Connor McDavid card" table={table} busy={false}>
+function renderFrame(url = '/studio/card?player=8478402') {
+  const frame = (
+    <ChartFrame kind="card" title="Connor McDavid card" table={table} busy={false}>
       {(width) => (
         <svg data-chart="" viewBox={`0 0 ${width} 300`} role="img" aria-label="Chart">
           <rect width={width} height={300} />
         </svg>
       )}
-    </ChartFrame>,
+    </ChartFrame>
   );
+  const router = createMemoryRouter(
+    [
+      { path: '/studio/card', element: frame },
+      { path: '*', element: <p>Elsewhere</p> },
+    ],
+    { initialEntries: [url] },
+  );
+  return { ...renderWithProviders(<RouterProvider router={router} />), router };
 }
+
+describe('ChartFrame saving', () => {
+  it('offers to sign in and come back when signed out', async () => {
+    const { router } = renderFrame();
+    const link = await screen.findByRole('link', { name: 'Sign in to save' });
+    await userEvent.click(link);
+    expect(router.state.location.pathname).toBe('/sign-in');
+    expect(new URLSearchParams(router.state.location.search).get('next')).toBe(
+      '/studio/card?player=8478402',
+    );
+  });
+
+  it('saves the chart with its studio and settings, then links to My charts', async () => {
+    seedAccount('sam');
+    const user = userEvent.setup();
+    renderFrame();
+    await user.click(await screen.findByRole('button', { name: 'Save to My charts' }));
+    expect(await screen.findByRole('status')).toHaveTextContent(
+      'Saved “Connor McDavid card” to My charts.',
+    );
+    expect(screen.getByRole('link', { name: 'View My charts' })).toHaveAttribute(
+      'href',
+      '/my-charts',
+    );
+    expect(savedCharts('sam')).toMatchObject([
+      { kind: 'card', title: 'Connor McDavid card', query: 'player=8478402' },
+    ]);
+  });
+
+  it('explains a failed save', async () => {
+    seedAccount('sam');
+    server.use(
+      http.post('/api/v1/charts', () =>
+        HttpResponse.json(
+          { title: 'Conflict', detail: 'You have 500 saved charts.', status: 409 },
+          { status: 409 },
+        ),
+      ),
+    );
+    const user = userEvent.setup();
+    renderFrame();
+    await user.click(await screen.findByRole('button', { name: 'Save to My charts' }));
+    expect(await screen.findByRole('status')).toHaveTextContent(
+      'Could not save the chart. You have 500 saved charts.',
+    );
+    expect(screen.queryByRole('link', { name: 'View My charts' })).not.toBeInTheDocument();
+  });
+});
 
 describe('ChartFrame', () => {
   it('renders the chart at the measured width and toggles an accessible data table', async () => {

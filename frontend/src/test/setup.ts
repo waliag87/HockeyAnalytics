@@ -1,11 +1,13 @@
 import '@testing-library/jest-dom/vitest';
 import { cleanup } from '@testing-library/react';
+import { resetAccounts } from './accountsFake';
 import { server } from './server';
 
 beforeAll(() => server.listen({ onUnhandledFrame: 'error' }));
 afterEach(() => {
   cleanup();
   server.resetHandlers();
+  resetAccounts();
   localStorage.clear();
   document.documentElement.removeAttribute('data-theme');
 });

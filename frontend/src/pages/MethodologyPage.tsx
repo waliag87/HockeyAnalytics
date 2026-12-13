@@ -141,9 +141,10 @@ export function MethodologyPage() {
             accents, which the MoneyPuck files leave out).
           </li>
           <li>
-            <a href="https://www.naturalstattrick.com/">Natural Stat Trick</a>: Iceplot includes a
-            reader for its tables, but the site currently blocks automated requests, so no Natural
-            Stat Trick data is shown. Charts credit only the sources they actually use.
+            <a href="https://www.naturalstattrick.com/">Natural Stat Trick</a>: the site blocks
+            automated requests, so Iceplot does not scrape it. Whoever runs Iceplot can save its
+            tables from a browser and import them; a season built that way credits Natural Stat
+            Trick. Charts credit only the sources they actually use.
           </li>
         </ul>
         <CatalogGate>{(catalog) => <SeasonSources catalog={catalog} />}</CatalogGate>

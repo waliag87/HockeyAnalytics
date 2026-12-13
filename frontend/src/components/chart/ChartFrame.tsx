@@ -1,4 +1,7 @@
 import { useId, useRef, useState, type ReactNode } from 'react';
+import { Link, useLocation } from 'react-router';
+import { useSaveChart, useSession, type ChartKind } from '../../api/account';
+import { errorMessage } from '../forms/errorMessage';
 import { useElementWidth } from '../../hooks/useElementWidth';
 import {
   downloadBlob,
@@ -11,8 +14,10 @@ import {
 import styles from './ChartFrame.module.css';
 
 interface Props {
-  /** Used for download file names. */
-  filename: string;
+  /** Names downloaded files, and is the suggested name when the chart is saved. */
+  title: string;
+  /** The studio the chart belongs to, so a saved chart reopens in it. */
+  kind: ChartKind;
   /** Renders the chart at the measured width. */
   children: (width: number) => ReactNode;
   table: ReactNode;
@@ -48,11 +53,85 @@ function LinkIcon() {
   );
 }
 
+function SaveIcon() {
+  return (
+    <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+      <path
+        d="M6 4h12v16l-6-4.5L6 20Z"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="2"
+        strokeLinejoin="round"
+      />
+    </svg>
+  );
+}
+
+/**
+ * Saves the chart as it is now (its studio and URL settings) to the signed-in
+ * account. Signed out, it offers to sign in and come straight back.
+ */
+function SaveChart({
+  kind,
+  title,
+  onMessage,
+}: {
+  kind: ChartKind;
+  title: string;
+  onMessage: (text: string) => void;
+}) {
+  const location = useLocation();
+  const session = useSession();
+  const save = useSaveChart();
+  const [savedQuery, setSavedQuery] = useState<string | null>(null);
+  const query = location.search.replace(/^\?/, '');
+
+  if (session.isPending || session.isError) return null;
+  if (!session.data) {
+    const next = encodeURIComponent(`${location.pathname}${location.search}`);
+    return (
+      <Link className={styles.button} to={`/sign-in?next=${next}`}>
+        <SaveIcon />
+        Sign in to save
+      </Link>
+    );
+  }
+  return (
+    <>
+      <button
+        type="button"
+        className={styles.button}
+        disabled={save.isPending}
+        onClick={() =>
+          save.mutate(
+            { kind, title, query },
+            {
+              onSuccess: (chart) => {
+                setSavedQuery(query);
+                onMessage(`Saved “${chart.title}” to My charts.`);
+              },
+              onError: (error) => onMessage(`Could not save the chart. ${errorMessage(error)}`),
+            },
+          )
+        }
+      >
+        <SaveIcon />
+        Save to My charts
+      </button>
+      {savedQuery === query && (
+        <Link className={styles.textLink} to="/my-charts">
+          View My charts
+        </Link>
+      )}
+    </>
+  );
+}
+
 /**
  * Wraps a chart with its export actions and its data table. The chart's SVG is the
  * export: what you see is exactly what you download.
  */
-export function ChartFrame({ filename, children, table, busy }: Props) {
+export function ChartFrame({ title, kind, children, table, busy }: Props) {
   const [canvasRef, width] = useElementWidth<HTMLDivElement>();
   const [message, setMessage] = useState('');
   const [exporting, setExporting] = useState(false);
@@ -72,7 +151,7 @@ export function ChartFrame({ filename, children, table, busy }: Props) {
     setMessage(format === 'png' ? 'Preparing image…' : 'Preparing SVG…');
     try {
       const text = serializeSvg(svg, await embeddedFontCss());
-      const name = slugify(filename);
+      const name = slugify(title);
       if (format === 'svg') {
         downloadBlob(new Blob([text], { type: 'image/svg+xml' }), `${name}.svg`);
       } else {
@@ -127,6 +206,7 @@ export function ChartFrame({ filename, children, table, busy }: Props) {
           <LinkIcon />
           Copy link
         </button>
+        <SaveChart kind={kind} title={title} onMessage={setMessage} />
       </div>
       <p className={styles.status} role="status">
         {message}

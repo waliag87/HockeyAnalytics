@@ -164,7 +164,8 @@ function ScatterStudioBody({ catalog }: { catalog: Catalog }) {
     ];
     output = (
       <ChartFrame
-        filename={`${scatterTitle(xDef, yDef)} ${data.season_label} ${data.situation}`}
+        kind="scatter"
+        title={`${scatterTitle(xDef, yDef)} ${data.season_label} ${data.situation}`}
         busy={query.isFetching}
         table={
           <DataTable

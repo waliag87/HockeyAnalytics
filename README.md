@@ -4,6 +4,8 @@ Iceplot is a studio for making public-data hockey charts: percentile player card
 player comparisons, scatter plots and leaderboards, in the style made popular by
 public hockey analysts. Every chart downloads as a PNG or SVG, comes with an accessible
 data table, and is fully described by its URL, so a copied link reproduces it exactly.
+With a free account (a username and a password, no email), charts can be saved to
+**My charts** and reopened later.
 
 - **Back end:** Rust (axum). It collects season data from public sources, computes
   rates, shares and percentiles, and serves a JSON API and the built front end.
@@ -29,6 +31,10 @@ cd ..
 backend/target/release/iceplot serve --data-dir data --static-dir frontend/dist
 ```
 
+The server keeps accounts in `data/accounts.sqlite3` (see `--db`). Its session cookie
+is `Secure`; browsers accept that on `http://localhost` and `http://127.0.0.1`, but if
+yours drops it over plain HTTP during development, add `--insecure-cookies`.
+
 For front-end development, run `iceplot serve` on its own and `npm run dev` in
 `frontend/`; Vite proxies `/api` to `http://127.0.0.1:8080` (override with `ICEPLOT_API`).
 
@@ -46,6 +52,10 @@ With Docker: `docker build -t iceplot .`, then
 | `--refresh-hours` | `ICEPLOT_REFRESH_HOURS` | off | Re-ingest the newest season every N hours |
 | `--source` | `ICEPLOT_SOURCE` | `moneypuck` | `moneypuck` or `nst` (see below) |
 | `--cache-dir` | `ICEPLOT_CACHE_DIR` | none | Cache raw downloads |
+| `--db` | `ICEPLOT_DB` | `<data-dir>/accounts.sqlite3` | Accounts and saved charts (SQLite) |
+| `--insecure-cookies` | `ICEPLOT_INSECURE_COOKIES` | off | Send the session cookie over plain HTTP. Development only |
+| `--trust-forwarded-for` | `ICEPLOT_TRUST_FORWARDED_FOR` | off | Rate-limit by the last `X-Forwarded-For` entry. Set only behind a reverse proxy |
+| `--client-attempts` | `ICEPLOT_CLIENT_ATTEMPTS` | `30` | Sign-in and sign-up attempts per client address per 15 minutes |
 
 Logging follows `RUST_LOG` (for example `RUST_LOG=iceplot=debug`).
 
@@ -55,14 +65,37 @@ Logging follows `RUST_LOG` (for example `RUST_LOG=iceplot=debug`).
 | --- | --- |
 | [MoneyPuck](https://moneypuck.com/data.htm) season summaries | Skater and team statistics, including expected goals (the default source) |
 | NHL public statistics API (`api-web.nhle.com`) | Standings, team names, and players' full names with accents (MoneyPuck's files strip them) |
-| [Natural Stat Trick](https://www.naturalstattrick.com/) | A complete table reader is included (`--source nst`), but the site currently answers automated requests with a Cloudflare challenge (HTTP 403). The scraper is tested against fixtures that mirror its table layout; when it is blocked, ingest stops with a clear error instead of writing partial data. |
+| [Natural Stat Trick](https://www.naturalstattrick.com/) | Skater (individual and on-ice) and team tables for every game state, read from pages you save in your browser (below). |
+
+### Natural Stat Trick
+
+Natural Stat Trick answers automated requests with a Cloudflare challenge (HTTP 403),
+and its `robots.txt` asks every crawler to wait 240 seconds between requests and shuts
+some crawlers out entirely. Iceplot respects that: it does not try to get around the
+challenge. Instead, it reads NST pages that you open and save yourself:
+
+```sh
+# 1. List the 12 pages a season needs, and the file name to save each one under
+iceplot nst-pages --season 2024
+
+# 2. Open each URL in your browser and save it ("Web page, HTML only") into one folder
+
+# 3. Build the season from those files; NST itself is never contacted
+iceplot ingest --season 2024 --nst-pages ~/Downloads/nst-2024 --data-dir data
+```
+
+Standings and team names still come from the NHL API. `iceplot ingest --source nst`
+also still works where NST allows it, at one request every 240 seconds as `robots.txt`
+asks (about 48 minutes a season); a refusal stops the ingest with a clear error rather
+than writing partial data.
 
 Charts credit exactly the sources a season was built from. Season snapshots are
 generated locally and are **not** committed to this repository; respect each source's
 terms before redistributing them.
 
 **Politeness.** The HTTP client identifies itself in its User-Agent, waits at least
-2 seconds between requests to a host (10 seconds for Natural Stat Trick), retries
+2 seconds between requests to a host (240 seconds for Natural Stat Trick, as its
+`robots.txt` asks), retries
 `429` and `5xx` responses with back-off that honours `Retry-After`, treats `401`/`403`
 as "blocked" rather than retrying, and can cache every download on disk.
 
@@ -82,9 +115,34 @@ as "blocked" rather than retrying, and can cache every download on disk.
 The in-app Methodology page includes a generated glossary of all 39 skater and 19 team
 metrics.
 
+## Accounts and saved charts
+
+A saved chart is its studio and its URL query string, so it reopens exactly as it was
+saved. Saving the same settings again renames the existing entry instead of adding a
+duplicate. An account holds up to 500 charts.
+
+- **Passwords** are hashed with Argon2id at OWASP's recommended cost (19 MiB, 2 passes),
+  must be 8 to 256 characters and may not equal the username. Signing in with an unknown
+  username takes as long as with a wrong password, so responses do not reveal which
+  usernames exist.
+- **Sessions** are random 256-bit tokens in a `__Host-` cookie that is `HttpOnly`,
+  `Secure` and `SameSite=Lax`, valid for 30 days. The database stores only their
+  SHA-256. Changing the password signs out every other session.
+- **Cross-site requests.** Writes that a browser labels as cross-site (by
+  `Sec-Fetch-Site`, or an `Origin` that does not match `Host`) are refused with `403`.
+  Account routes send no CORS headers, accept only JSON bodies of at most 16 KiB, and
+  are never cached (`Cache-Control: no-store`).
+- **Rate limits.** 30 sign-in or sign-up attempts per client address and 10 sign-in
+  attempts per username in each 15 minutes; past that, `429` with `Retry-After`.
+- **Privacy.** Another account's chart behaves exactly like one that does not exist
+  (`404`). Deleting an account deletes its sessions and charts.
+
+There is no email address, so there is no password reset: an account whose password is
+forgotten cannot be recovered.
+
 ## API
 
-All endpoints are `GET`, return JSON, send `ETag` and `Cache-Control` (and answer
+The data endpoints are `GET`, return JSON, send `ETag` and `Cache-Control` (and answer
 `If-None-Match` with `304`), and report errors as `application/problem+json`.
 
 | Endpoint | Parameters |
@@ -95,6 +153,21 @@ All endpoints are `GET`, return JSON, send `ETag` and `Cache-Control` (and answe
 | `/api/v1/skaters/cards` | `season`, `situation`, `ids` (1–4 player ids), `metrics`, `min_toi` |
 | `/api/v1/skaters/search` | `season`, `q`, `limit` |
 | `/api/v1/teams` | `season`, `situation`, `metrics` |
+
+Account endpoints use the session cookie and JSON bodies:
+
+| Endpoint | Purpose |
+| --- | --- |
+| `POST /api/v1/auth/register` | `{username, password}`: create an account and sign in (`201`) |
+| `POST /api/v1/auth/login` | `{username, password}`: sign in |
+| `POST /api/v1/auth/logout` | Sign out (`204`) |
+| `GET /api/v1/auth/me` | The signed-in account, or `401` |
+| `PUT /api/v1/auth/password` | `{currentPassword, newPassword}` (`204`) |
+| `DELETE /api/v1/auth/me` | `{password}`: delete the account and its charts (`204`) |
+| `GET /api/v1/charts` | `{charts: [...]}`, most recently saved first |
+| `POST /api/v1/charts` | `{kind, title, query}`: `201` when new, `200` when those settings were already saved |
+| `PATCH /api/v1/charts/{id}` | `{title}`: rename |
+| `DELETE /api/v1/charts/{id}` | Delete (`204`) |
 
 ## Accessibility
 
@@ -111,6 +184,10 @@ The studio targets WCAG 2.2 AA:
   pattern. Skip link, visible focus, focus moved to the page on navigation, 44 px targets,
   reflow down to 320 px, reduced-motion and forced-colours support, and light and dark
   themes.
+- Sign-in and account forms use visible labels, `autocomplete` hints for password
+  managers, a "Show password" toggle, errors linked to their fields, and a summary that
+  takes focus when a request fails. Renaming and deleting saved charts happen in place,
+  with focus returned to a sensible control afterwards.
 - axe runs in the component tests and again in Playwright against every page in both
   themes, with colour contrast included.
 
@@ -135,7 +212,8 @@ npm run e2e
 ```
 
 `npm run e2e` starts `../backend/target/release/iceplot` itself (override with
-`ICEPLOT_BIN`, `E2E_DATA_DIR` and `E2E_PORT`). CI (`.github/workflows/ci.yml`) runs all of
+`ICEPLOT_BIN`, `E2E_DATA_DIR`, `E2E_PORT` and `E2E_DB`), with a fresh accounts database
+in the system temporary folder for each run. CI (`.github/workflows/ci.yml`) runs all of
 the above, ingesting one season with a weekly download cache, and checks that the Docker
 image builds.
 
@@ -144,13 +222,13 @@ image builds.
 ```
 backend/
   crates/iceplot-core      domain types, metric definitions, percentiles, queries (no I/O)
-  crates/iceplot-sources   polite HTTP client and the MoneyPuck, NHL and Natural Stat Trick readers
-  crates/iceplot-server    axum API, snapshot store, ingest and refresh, the `iceplot` CLI
+  crates/iceplot-sources   polite HTTP client; MoneyPuck, NHL and Natural Stat Trick readers; saved-page import
+  crates/iceplot-server    axum API, accounts (SQLite), snapshot store, ingest and refresh, the `iceplot` CLI
 frontend/
   src/api                  typed API client and TanStack Query hooks
   src/charts               SVG chart components and their text alternatives
   src/components           layout, form controls, chart frame (export, share, data table)
-  src/pages                home, the four studios, methodology
+  src/pages                home, the four studios, methodology, sign-in, My charts, account
   src/lib                  URL state, formatting, colour and export helpers
   tests/e2e                Playwright tests against the real server
 ```

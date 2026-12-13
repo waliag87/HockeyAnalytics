@@ -1,5 +1,6 @@
 import { useEffect, useRef } from 'react';
 import { NavLink, Link, Outlet, useLocation } from 'react-router';
+import { useSession } from '../../api/account';
 import { useCatalog } from '../../api/queries';
 import { useTheme } from '../../theme/useTheme';
 import { Logo } from './Logo';
@@ -10,6 +11,7 @@ const NAV = [
   { to: '/studio/compare', label: 'Compare' },
   { to: '/studio/scatter', label: 'Scatter' },
   { to: '/studio/leaderboard', label: 'Leaderboard' },
+  { to: '/my-charts', label: 'My charts' },
   { to: '/methodology', label: 'Methodology' },
 ];
 
@@ -34,6 +36,43 @@ function ThemeToggle() {
       </svg>
       Dark theme
     </button>
+  );
+}
+
+function PersonIcon() {
+  return (
+    <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+      <circle cx="12" cy="8" r="4" fill="none" stroke="currentColor" strokeWidth="2" />
+      <path
+        d="M4 20c1.5-4 4.5-6 8-6s6.5 2 8 6"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="2"
+        strokeLinecap="round"
+      />
+    </svg>
+  );
+}
+
+/** "Sign in", or the signed-in username linking to the account page. */
+function AccountLink() {
+  const { data: user, isPending } = useSession();
+  if (isPending) return null;
+  return user ? (
+    // The name starts with the visible text, so voice control users can say what they see.
+    <NavLink
+      to="/account"
+      className={() => styles.account}
+      aria-label={`${user.username}, account settings`}
+    >
+      <PersonIcon />
+      <span className={styles.accountName}>{user.username}</span>
+    </NavLink>
+  ) : (
+    <NavLink to="/sign-in" className={() => styles.account}>
+      <PersonIcon />
+      Sign in
+    </NavLink>
   );
 }
 
@@ -108,7 +147,10 @@ export function Layout() {
               ))}
             </ul>
           </nav>
-          <ThemeToggle />
+          <div className={styles.tools}>
+            <AccountLink />
+            <ThemeToggle />
+          </div>
         </div>
       </header>
       <main id="main" ref={mainRef} tabIndex={-1} className={styles.main}>

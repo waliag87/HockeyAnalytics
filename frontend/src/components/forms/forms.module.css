@@ -1,0 +1,141 @@
+.form {
+  display: grid;
+  gap: var(--s-5);
+}
+
+.field {
+  display: grid;
+  gap: var(--s-1);
+  min-width: 0;
+}
+
+.label {
+  font-weight: 700;
+}
+
+.hint {
+  color: var(--ink-2);
+  font-size: var(--t-sm);
+  line-height: 1.4;
+}
+
+.input {
+  width: 100%;
+  min-height: var(--target);
+  padding: 0 var(--s-3);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-control);
+  background: var(--surface);
+}
+
+.input:hover {
+  border-color: var(--ink);
+}
+
+.input:focus-visible {
+  outline: 3px solid var(--focus);
+  outline-offset: 1px;
+}
+
+.input[aria-invalid='true'] {
+  border-color: var(--danger);
+  box-shadow: inset 4px 0 0 var(--danger);
+}
+
+.error {
+  color: var(--danger);
+  font-size: var(--t-sm);
+  font-weight: 700;
+}
+
+.password {
+  display: grid;
+  gap: var(--s-2);
+}
+
+.reveal {
+  justify-self: start;
+  min-height: var(--target);
+  padding: 0 var(--s-1);
+  border: 0;
+  background: none;
+  color: var(--ink-2);
+  font-size: var(--t-sm);
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
+  cursor: pointer;
+}
+
+.reveal[aria-pressed='true'] {
+  color: var(--ink);
+}
+
+.reveal:hover {
+  color: var(--ink);
+}
+
+.alert {
+  padding: var(--s-3) var(--s-4);
+  border: 1px solid var(--danger);
+  border-left-width: 6px;
+  border-radius: var(--radius-control);
+  background: var(--surface);
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.alert:focus-visible {
+  outline: 3px solid var(--focus);
+  outline-offset: 2px;
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-3);
+}
+
+.submit {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: var(--target);
+  padding: 0 var(--s-5);
+  border: 1px solid var(--blueline);
+  border-radius: var(--radius-control);
+  background: var(--blueline);
+  color: var(--blueline-ink);
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.submit:hover {
+  border-color: var(--ink);
+}
+
+.submit:disabled {
+  cursor: progress;
+  opacity: 0.7;
+}
+
+.secondary {
+  composes: submit;
+  border-color: var(--line-strong);
+  background: var(--surface);
+  color: var(--ink);
+}
+
+.danger {
+  composes: submit;
+  border-color: var(--danger);
+  background: var(--danger);
+  color: var(--surface);
+}
+
+@media (forced-colors: active) {
+  .input[aria-invalid='true'] {
+    border-width: 3px;
+  }
+}

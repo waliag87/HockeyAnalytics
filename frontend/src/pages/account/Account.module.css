@@ -1,0 +1,210 @@
+.page {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--s-5);
+  max-width: var(--measure);
+}
+
+.narrow {
+  composes: page;
+  max-width: 28rem;
+}
+
+.page h1 {
+  font-size: var(--t-3xl);
+}
+
+/* The red goal-line flourish shared with the other text pages. */
+.page h1::before {
+  content: '';
+  display: block;
+  width: 3rem;
+  height: 0.3125rem;
+  margin-bottom: var(--s-3);
+  border-radius: 999px;
+  background: var(--redline);
+}
+
+.lede {
+  color: var(--ink-2);
+  font-size: var(--t-lg);
+}
+
+.switch {
+  color: var(--ink-2);
+}
+
+.panel {
+  display: grid;
+  gap: var(--s-4);
+  padding: var(--s-5);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-panel);
+  background: var(--surface);
+}
+
+.panel h2 {
+  font-size: var(--t-xl);
+}
+
+.dangerPanel {
+  composes: panel;
+  border-color: var(--danger);
+}
+
+.facts {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: var(--s-2) var(--s-4);
+  margin: 0;
+}
+
+.facts dt {
+  color: var(--ink-2);
+}
+
+.facts dd {
+  margin: 0;
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+
+.success {
+  font-weight: 600;
+}
+
+/* My charts: one row per chart, a rink-board stripe marking the studio. */
+.header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  justify-content: space-between;
+  gap: var(--s-3);
+}
+
+.list {
+  display: grid;
+  gap: var(--s-3);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.item {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--s-3) var(--s-5);
+  padding: var(--s-4) var(--s-5);
+  border: 1px solid var(--line);
+  border-left: 6px solid var(--blueline);
+  border-radius: var(--radius-panel);
+  background: var(--surface);
+}
+
+.item[data-kind='card'] {
+  border-left-color: var(--redline);
+}
+
+.item[data-kind='scatter'] {
+  border-left-color: var(--ink-2);
+}
+
+.item[data-kind='leaderboard'] {
+  border-left-color: var(--line-strong);
+}
+
+.itemText {
+  display: grid;
+  gap: var(--s-1);
+  min-width: 0;
+}
+
+.itemTitle {
+  font-size: var(--t-lg);
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+
+.meta {
+  color: var(--ink-2);
+  font-size: var(--t-sm);
+}
+
+.itemActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-2);
+}
+
+.confirm {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-2);
+}
+
+.rename {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: var(--s-3);
+}
+
+.rename > :first-child {
+  flex: 1 1 14rem;
+}
+
+.small {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--target);
+  padding: 0 var(--s-3);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-control);
+  background: var(--surface);
+  color: var(--ink);
+  font-weight: 700;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.small:hover {
+  border-color: var(--ink);
+}
+
+.smallPrimary {
+  composes: small;
+  border-color: var(--blueline);
+  background: var(--blueline);
+  color: var(--blueline-ink);
+}
+
+.smallDanger {
+  composes: small;
+  color: var(--danger);
+}
+
+.status {
+  min-height: 1.4em;
+  color: var(--ink-2);
+  font-size: var(--t-sm);
+}
+
+@media (max-width: 40rem) {
+  .item {
+    grid-template-columns: minmax(0, 1fr);
+    padding: var(--s-4);
+  }
+}
+
+@media (forced-colors: active) {
+  .page h1::before {
+    background: CanvasText;
+  }
+
+  .item {
+    border-left-color: CanvasText;
+  }
+}

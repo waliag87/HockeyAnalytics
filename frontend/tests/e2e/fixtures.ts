@@ -8,7 +8,26 @@ export const PAGES = [
   '/studio/scatter',
   '/studio/leaderboard',
   '/methodology',
+  '/sign-in',
+  '/create-account',
+  '/my-charts',
+  '/account',
 ] as const;
+
+/** A username no other test (or earlier run) has used. */
+export function uniqueUsername(prefix = 'fan'): string {
+  return `${prefix}_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+}
+
+/** Creates an account through the UI and waits until it is signed in. */
+export async function createAccount(page: Page, username = uniqueUsername()): Promise<string> {
+  await page.goto('/create-account');
+  await page.getByLabel('Username').fill(username);
+  await page.getByLabel('Password', { exact: true }).fill('goals are good');
+  await page.getByRole('button', { name: 'Create account' }).click();
+  await expect(page.getByRole('link', { name: `${username}, account settings` })).toBeVisible();
+  return username;
+}
 
 /** Waits until a page has finished loading its chart (or has no chart). */
 export async function settled(page: Page): Promise<void> {

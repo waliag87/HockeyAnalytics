@@ -95,7 +95,8 @@ function CardStudioBody({ catalog }: { catalog: Catalog }) {
     const data = cards.data;
     output = (
       <ChartFrame
-        filename={`${card.player.name} ${data.season_label} ${data.situation}`}
+        kind="card"
+        title={`${card.player.name} ${data.season_label} ${data.situation}`}
         busy={cards.isFetching}
         table={
           <DataTable

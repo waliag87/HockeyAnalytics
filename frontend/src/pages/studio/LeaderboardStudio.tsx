@@ -135,7 +135,8 @@ function LeaderboardStudioBody({ catalog }: { catalog: Catalog }) {
     ];
     output = (
       <ChartFrame
-        filename={`${leaderboardTitle(def, state.order)} ${data.season_label} ${data.situation}`}
+        kind="leaderboard"
+        title={`${leaderboardTitle(def, state.order)} ${data.season_label} ${data.situation}`}
         busy={query.isFetching}
         table={
           <DataTable

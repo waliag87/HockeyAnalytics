@@ -1,3 +1,5 @@
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { defineConfig, devices } from '@playwright/test';
 
 /**
@@ -7,6 +9,8 @@ import { defineConfig, devices } from '@playwright/test';
 const PORT = Number(process.env.E2E_PORT ?? 4173);
 const BIN = process.env.ICEPLOT_BIN ?? '../backend/target/release/iceplot';
 const DATA = process.env.E2E_DATA_DIR ?? '../data';
+// A fresh accounts database per run, so tests never meet accounts from earlier runs.
+const DB = process.env.E2E_DB ?? join(tmpdir(), `iceplot-e2e-${String(Date.now())}.sqlite3`);
 
 export default defineConfig({
   testDir: 'tests/e2e',
@@ -26,7 +30,7 @@ export default defineConfig({
     { name: 'mobile', use: { ...devices['Pixel 7'] } },
   ],
   webServer: {
-    command: `${BIN} serve --addr 127.0.0.1:${PORT} --data-dir ${DATA} --static-dir dist`,
+    command: `${BIN} serve --addr 127.0.0.1:${PORT} --data-dir ${DATA} --static-dir dist --db ${DB} --client-attempts 1000`,
     url: `http://127.0.0.1:${PORT}/api/health`,
     reuseExistingServer: !process.env.CI,
     timeout: 30_000,

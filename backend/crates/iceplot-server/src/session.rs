@@ -30,15 +30,29 @@ pub struct AuthState {
     pub trust_forwarded_for: bool,
 }
 
+/// Sign-in and sign-up attempts allowed per client address in each window.
+pub const DEFAULT_CLIENT_ATTEMPTS: u32 = 30;
+/// Sign-in attempts allowed per username in each window.
+pub const USERNAME_ATTEMPTS: u32 = 10;
+pub const ATTEMPT_WINDOW: Duration = Duration::from_secs(15 * 60);
+
 impl AuthState {
     pub fn new(accounts: Accounts, cookie: CookiePolicy) -> Self {
-        let window = Duration::from_secs(15 * 60);
         Self {
             accounts,
             cookie,
             trust_forwarded_for: false,
-            per_client: Arc::new(RateLimiter::new(30, window)),
-            per_username: Arc::new(RateLimiter::new(10, window)),
+            per_client: Arc::new(RateLimiter::new(DEFAULT_CLIENT_ATTEMPTS, ATTEMPT_WINDOW)),
+            per_username: Arc::new(RateLimiter::new(USERNAME_ATTEMPTS, ATTEMPT_WINDOW)),
+        }
+    }
+
+    /// Changes how many attempts one client address may make per window.
+    #[must_use]
+    pub fn with_client_attempts(self, attempts: u32) -> Self {
+        Self {
+            per_client: Arc::new(RateLimiter::new(attempts, ATTEMPT_WINDOW)),
+            ..self
         }
     }
 }

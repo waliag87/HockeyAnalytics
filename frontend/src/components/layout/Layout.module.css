@@ -84,6 +84,49 @@
   border-radius: var(--radius-control) var(--radius-control) 0 0;
 }
 
+.tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-2);
+}
+
+.account {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s-2);
+  max-width: 14rem;
+  min-height: var(--target);
+  padding: 0 var(--s-3);
+  border-radius: var(--radius-control);
+  color: var(--ink);
+  font-weight: 700;
+  text-decoration: none;
+}
+
+/* Long usernames are cut short here; the link's accessible name keeps all of it. */
+.accountName {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.account:hover {
+  background: var(--surface);
+}
+
+.account[aria-current='page'] {
+  box-shadow: inset 0 -3px 0 var(--redline);
+  border-radius: var(--radius-control) var(--radius-control) 0 0;
+}
+
+.account svg {
+  flex: none;
+  width: 1.1rem;
+  height: 1.1rem;
+}
+
 .themeToggle {
   display: inline-flex;
   align-items: center;

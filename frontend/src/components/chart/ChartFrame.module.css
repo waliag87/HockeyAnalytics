@@ -59,6 +59,19 @@
   border-color: var(--ink);
 }
 
+a.button {
+  color: var(--ink);
+  text-decoration: none;
+}
+
+.textLink {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--target);
+  padding: 0 var(--s-2);
+  font-weight: 700;
+}
+
 .button svg {
   width: 1.1rem;
   height: 1.1rem;

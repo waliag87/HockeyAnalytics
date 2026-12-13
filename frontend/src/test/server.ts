@@ -1,11 +1,13 @@
 import { http, HttpResponse } from 'msw';
 import { setupServer } from 'msw/node';
+import { accountHandlers } from './accountsFake';
 import { cards, catalog, players, skaterTable, teamTable } from './fixtures';
 
 const list = (url: URL, key: string) =>
   (url.searchParams.get(key) ?? '').split(',').filter(Boolean);
 
 export const handlers = [
+  ...accountHandlers,
   http.get('/api/v1/catalog', () => HttpResponse.json(catalog)),
   http.get('/api/v1/skaters', ({ request }) => {
     const url = new URL(request.url);

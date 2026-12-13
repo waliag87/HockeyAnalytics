@@ -45,6 +45,28 @@ export const routes: RouteObject[] = [
           Component: (await import('../pages/MethodologyPage')).MethodologyPage,
         }),
       },
+      {
+        path: 'sign-in',
+        lazy: async () => ({ Component: (await import('../pages/account/AuthPages')).SignInPage }),
+      },
+      {
+        path: 'create-account',
+        lazy: async () => ({
+          Component: (await import('../pages/account/AuthPages')).CreateAccountPage,
+        }),
+      },
+      {
+        path: 'my-charts',
+        lazy: async () => ({
+          Component: (await import('../pages/account/MyChartsPage')).MyChartsPage,
+        }),
+      },
+      {
+        path: 'account',
+        lazy: async () => ({
+          Component: (await import('../pages/account/AccountPage')).AccountPage,
+        }),
+      },
       { path: '*', element: <NotFoundPage /> },
     ],
   },

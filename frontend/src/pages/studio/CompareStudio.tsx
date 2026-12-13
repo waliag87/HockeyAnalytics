@@ -185,7 +185,8 @@ function CompareStudioBody({ catalog }: { catalog: Catalog }) {
     ];
     output = (
       <ChartFrame
-        filename={`${compareTitle(cards)} ${data.season_label} ${data.situation}`}
+        kind="compare"
+        title={`${compareTitle(cards)} ${data.season_label} ${data.situation}`}
         busy={query.isFetching}
         table={
           <DataTable

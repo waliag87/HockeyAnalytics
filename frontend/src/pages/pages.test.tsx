@@ -265,7 +265,9 @@ describe('other pages and shell', () => {
     const skaters = within(screen.getByRole('region', { name: 'Skater metrics' }));
     expect(skaters.getByText('Expected goal share')).toBeInTheDocument();
     expect(skaters.getByText(/Lower is better; percentiles are flipped/)).toBeInTheDocument();
-    expect(screen.getByText(/currently blocks automated requests/)).toBeInTheDocument();
+    expect(
+      screen.getByText(/blocks automated requests, so Iceplot does not scrape it/),
+    ).toBeInTheDocument();
     await expectNoAxeViolations(container);
   });
 
