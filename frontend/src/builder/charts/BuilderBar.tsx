@@ -1,14 +1,15 @@
 import { scaleLinear } from 'd3-scale';
 import { useMemo } from 'react';
 import { ChartSvg } from '../../charts/ChartSvg';
-import { FOOTER_HEIGHT, headerLayout } from '../../charts/header';
+import { headerLayout, wantsCompactHeader } from '../../charts/header';
 import { Interactive, type Mark } from '../../charts/Interactive';
 import { textWidth, truncate } from '../../charts/text';
 import { percentileScale } from '../../lib/color';
 import type { Entry } from '../data';
 import type { ResolvedMetric } from '../formula';
 import type { Scale } from '../spec';
-import { formatPlotted, valueWithRank, type ChartBase } from './common';
+import { formatPlotted, formatTick, valueWithRank, type ChartBase } from './common';
+import { barGeometry, prefersDots } from './layout';
 import { barSummary, type BarRow } from './model';
 
 interface Props extends ChartBase {
@@ -21,57 +22,64 @@ interface Props extends ChartBase {
 export function BuilderBar(props: Props) {
   const { id, title, subtitles, sources, width, theme, highlight, paint, onToggle } = props;
   const { rows, slot, scale, median } = props;
-  const narrow = width < 560;
-  const header = headerLayout(width, title, subtitles);
+  const header = headerLayout(width, title, subtitles, {
+    compact: wantsCompactHeader(width, props.height),
+  });
   const pad = header.padding;
-  const rankWidth = 34;
-  const top = header.height + 34;
-  // In a fixed artboard the rows share the height left; otherwise they are a set size.
-  const fitted =
-    props.height && !narrow
-      ? (props.height - top - 16 - FOOTER_HEIGHT) / Math.max(rows.length, 1)
-      : null;
-  const rowHeight = narrow ? 46 : Math.round(Math.min(34, Math.max(18, fitted ?? 32)));
-  const barHeight = narrow ? 14 : Math.round(rowHeight * 0.58);
-  // A gap marks a jump in rank, where a highlighted entry sits outside the top rows.
-  const gaps = rows.map((r, i): number =>
-    i > 0 && Math.abs(r.rank - (rows[i - 1]?.rank ?? 0)) > 1 ? 14 : 0,
+  const geo = barGeometry(width, props.height, header, rows);
+  const { stacked, top, rowHeight, barHeight, gaps, offsets, bodyHeight, height } = geo;
+  const rankWidth = 30;
+  const dots = prefersDots(
+    rows.map((r) => r.value),
+    scale === 'percentile',
   );
-  const offsets = gaps.map((_, i) => gaps.slice(0, i + 1).reduce((a, b) => a + b, 0));
-  const bodyHeight = rows.length * rowHeight + (offsets.at(-1) ?? 0);
-  const height = top + bodyHeight + 16 + FOOTER_HEIGHT;
 
   const showDetail = rows.some((r) => r.entry.position !== null);
+  const nameSize = rowHeight < 22 ? 12 : 14;
   const nameText = (e: Entry) => (showDetail ? `${e.name} ${e.detail}` : e.name);
-  const nameWidth = narrow
+  // The name column is as wide as the longest name, so no space is wasted beside it.
+  const nameWidth = stacked
     ? 0
     : Math.min(
         width * 0.36,
-        Math.max(120, ...rows.map((r) => textWidth(nameText(r.entry), 14) + 12)),
+        Math.max(90, ...rows.map((r) => textWidth(nameText(r.entry), nameSize) + 12)),
       );
-  const valueRoom = 64;
+  const valueRoom = 56;
   const plotLeft = pad + rankWidth + nameWidth;
   const plotRight = width - pad - valueRoom;
 
   const x = useMemo(() => {
     const values = rows.map((r) => r.value);
-    const domain: [number, number] =
-      scale === 'percentile' ? [0, 100] : [Math.min(0, ...values), Math.max(0, ...values)];
-    return scaleLinear().domain(domain).range([plotLeft, plotRight]).nice();
-  }, [rows, scale, plotLeft, plotRight]);
-  const zero = x(0);
+    if (scale === 'percentile') return scaleLinear().domain([0, 100]).range([plotLeft, plotRight]);
+    if (dots) {
+      const lo = Math.min(...values);
+      const hi = Math.max(...values);
+      const span = hi - lo || Math.abs(hi) || 1;
+      return scaleLinear()
+        .domain([lo - span * 0.08, hi + span * 0.08])
+        .range([plotLeft, plotRight])
+        .nice(4);
+    }
+    return scaleLinear()
+      .domain([Math.min(0, ...values), Math.max(0, ...values)])
+      .range([plotLeft, plotRight])
+      .nice();
+  }, [rows, scale, dots, plotLeft, plotRight]);
+  const base = dots ? x(x.domain()[0] ?? 0) : x(0);
   const divergent = useMemo(() => percentileScale(theme.diverging), [theme.diverging]);
   const reference = scale === 'percentile' ? 50 : median;
+  const ticks = dots ? x.ticks(4) : [];
+  const rowY = (i: number) => top + i * rowHeight + (offsets[i] ?? 0);
 
   const marks: Mark[] = useMemo(
     () =>
       rows.map((r, i) => {
-        const rowY = top + i * rowHeight + (offsets[i] ?? 0);
+        const y = top + i * rowHeight + (offsets[i] ?? 0);
         return {
           id: r.entry.id,
-          cx: Math.max(x(r.value), zero),
-          cy: rowY + rowHeight / 2,
-          box: { x0: pad, y0: rowY, x1: width - pad, y1: rowY + rowHeight },
+          cx: dots ? x(r.value) : Math.max(x(r.value), x(0)),
+          cy: y + rowHeight / 2,
+          box: { x0: pad, y0: y, x1: width - pad, y1: y + rowHeight },
           name: r.entry.name,
           detail: r.entry.detail,
           rows: [
@@ -80,10 +88,16 @@ export function BuilderBar(props: Props) {
           ],
         };
       }),
-    // offsets derive from rows.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [rows, slot, x, zero, top, rowHeight, pad, width],
+    [rows, slot, x, dots, top, rowHeight, offsets, pad, width],
   );
+
+  // Value labels sit on a surface-coloured halo, so no rule can strike through them.
+  const halo = {
+    stroke: theme.surface,
+    strokeWidth: 4,
+    strokeLinejoin: 'round' as const,
+    paintOrder: 'stroke',
+  };
 
   return (
     <Interactive
@@ -107,31 +121,6 @@ export function BuilderBar(props: Props) {
           theme={theme}
         >
           <g aria-hidden="true">
-            {reference !== null && (
-              <g>
-                <line
-                  x1={x(reference)}
-                  x2={x(reference)}
-                  y1={top - 8}
-                  y2={top + bodyHeight}
-                  stroke={theme.ink2}
-                  strokeOpacity={0.55}
-                  strokeDasharray="5 4"
-                />
-                <text
-                  x={x(reference)}
-                  y={top - 14}
-                  fontSize={12}
-                  fill={theme.ink2}
-                  textAnchor="middle"
-                >
-                  {scale === 'percentile'
-                    ? '50th percentile'
-                    : `Median ${formatPlotted(reference, slot, scale)}`}
-                </text>
-              </g>
-            )}
-            <line x1={zero} x2={zero} y1={top - 6} y2={top + bodyHeight} stroke={theme.axis} />
             {active && (
               <rect
                 data-export="exclude"
@@ -143,12 +132,55 @@ export function BuilderBar(props: Props) {
                 fill={theme.track}
               />
             )}
+            {/* Rules first, so bars and labels draw over them. */}
+            {ticks.map((t) => (
+              <g key={t}>
+                <line x1={x(t)} x2={x(t)} y1={top - 4} y2={top + bodyHeight} stroke={theme.grid} />
+                <text
+                  x={x(t)}
+                  y={top + bodyHeight + 14}
+                  fontSize={12}
+                  fill={theme.ink2}
+                  textAnchor="middle"
+                >
+                  {formatTick(t, ticks, slot.def)}
+                </text>
+              </g>
+            ))}
+            {reference !== null && (
+              <g>
+                <line
+                  x1={x(reference)}
+                  x2={x(reference)}
+                  y1={top - 6}
+                  y2={top + bodyHeight}
+                  stroke={theme.ink2}
+                  strokeOpacity={0.55}
+                  strokeDasharray="5 4"
+                />
+                <text
+                  x={x(reference)}
+                  y={top - 11}
+                  fontSize={12}
+                  fill={theme.ink2}
+                  textAnchor="middle"
+                >
+                  {scale === 'percentile'
+                    ? '50th percentile'
+                    : `Median ${formatPlotted(reference, slot, scale)}`}
+                </text>
+              </g>
+            )}
+            {!dots && (
+              <line x1={base} x2={base} y1={top - 4} y2={top + bodyHeight} stroke={theme.axis} />
+            )}
             {rows.map((r, i) => {
-              const rowY = top + i * rowHeight + (offsets[i] ?? 0);
-              const barY = rowY + (narrow ? 24 : (rowHeight - barHeight) / 2);
-              const nameY = narrow ? rowY + 17 : barY + barHeight / 2 + 5;
+              const y = rowY(i);
+              const barY = y + (stacked ? 24 : (rowHeight - barHeight) / 2);
+              const mid = barY + barHeight / 2;
+              const nameY = stacked ? y + 17 : mid + nameSize * 0.36;
               const end = x(r.value);
-              const negative = end < zero;
+              const negative = !dots && end < base;
               const on = highlight.has(r.entry.id);
               const pct = r.entry.percentiles[slot.id];
               const fill = on
@@ -156,13 +188,14 @@ export function BuilderBar(props: Props) {
                 : scale === 'percentile' && pct != null
                   ? divergent(pct)
                   : theme.bar;
-              const room = narrow ? width - pad * 2 - rankWidth : nameWidth - 10;
+              const room = stacked ? width - pad * 2 - rankWidth : nameWidth - 10;
+              const detailWidth = showDetail ? textWidth(` ${r.entry.detail}`, nameSize - 1) : 0;
               return (
                 <g key={r.entry.id}>
                   {gaps[i] ? (
                     <text
                       x={pad + rankWidth - 8}
-                      y={rowY - 2}
+                      y={y - 2}
                       fontSize={13}
                       fill={theme.ink2}
                       textAnchor="end"
@@ -173,7 +206,7 @@ export function BuilderBar(props: Props) {
                   <text
                     x={pad + rankWidth - 8}
                     y={nameY}
-                    fontSize={13}
+                    fontSize={nameSize - 1}
                     fill={theme.ink2}
                     textAnchor="end"
                   >
@@ -182,38 +215,57 @@ export function BuilderBar(props: Props) {
                   <text
                     x={pad + rankWidth}
                     y={nameY}
-                    fontSize={rowHeight < 24 ? 12 : 14}
+                    fontSize={nameSize}
                     fontWeight={on ? 700 : 500}
                     fill={theme.ink}
+                    {...(stacked ? halo : {})}
                   >
-                    {truncate(
-                      r.entry.name,
-                      room - (showDetail ? textWidth(` ${r.entry.detail}`, 13) : 0),
-                      14,
-                    )}
+                    {truncate(r.entry.name, room - detailWidth, nameSize)}
                     {showDetail && (
                       <tspan
                         fill={theme.ink2}
-                        fontSize={13}
+                        fontSize={nameSize - 1}
                         fontWeight={400}
                       >{` ${r.entry.detail}`}</tspan>
                     )}
                   </text>
-                  <rect
-                    x={Math.min(zero, end)}
-                    y={barY}
-                    width={Math.max(2, Math.abs(end - zero))}
-                    height={barHeight}
-                    rx={4}
-                    fill={fill}
-                  />
+                  {dots ? (
+                    <>
+                      <line
+                        x1={base}
+                        x2={end}
+                        y1={mid}
+                        y2={mid}
+                        stroke={on ? fill : theme.grid}
+                        strokeWidth={on ? 2 : 1.5}
+                      />
+                      <circle
+                        cx={end}
+                        cy={mid}
+                        r={Math.max(3.5, Math.min(6, barHeight / 2 + 1))}
+                        fill={fill}
+                        stroke={theme.surface}
+                        strokeWidth={1.5}
+                      />
+                    </>
+                  ) : (
+                    <rect
+                      x={Math.min(base, end)}
+                      y={barY}
+                      width={Math.max(2, Math.abs(end - base))}
+                      height={barHeight}
+                      rx={Math.min(4, barHeight / 2)}
+                      fill={fill}
+                    />
+                  )}
                   <text
-                    x={negative ? end - 6 : end + 6}
-                    y={barY + barHeight / 2 + 4.5}
-                    fontSize={13}
-                    fontWeight={on ? 700 : 400}
+                    x={negative ? end - 8 : end + 8}
+                    y={mid + 4.5}
+                    fontSize={nameSize - 1}
+                    fontWeight={on ? 700 : 500}
                     fill={theme.ink}
                     textAnchor={negative ? 'end' : 'start'}
+                    {...halo}
                   >
                     {formatPlotted(r.value, slot, scale)}
                   </text>

@@ -1,4 +1,4 @@
-import { contrastRatio, luminance, percentileScale, readableInk } from './color';
+import { contrastRatio, luminance, percentileScale, readableInk, textSafe } from './color';
 
 describe('contrastRatio', () => {
   it('matches the WCAG reference values', () => {
@@ -35,5 +35,17 @@ describe('percentileScale', () => {
     expect(scale(100)).toBe('rgb(255, 0, 0)');
     expect(scale(150)).toBe('rgb(255, 0, 0)');
     expect(scale(-5)).toBe('rgb(0, 0, 255)');
+  });
+});
+
+describe('textSafe', () => {
+  it('keeps a colour that already reads on the surface', () => {
+    expect(textSafe('#1b4fb8', '#ffffff', '#0d1b2a')).toBe('#1b4fb8');
+  });
+
+  it('darkens a pale colour toward the ink until it reaches 4.5:1', () => {
+    const safe = textSafe('#00c2a8', '#ffffff', '#0d1b2a');
+    expect(safe).not.toBe('#00c2a8');
+    expect(contrastRatio(safe, '#ffffff')).toBeGreaterThanOrEqual(4.5);
   });
 });

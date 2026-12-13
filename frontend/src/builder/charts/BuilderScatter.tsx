@@ -3,7 +3,7 @@ import { useMemo, type ReactNode } from 'react';
 import type { Position } from '../../api/types';
 import { ChartSvg } from '../../charts/ChartSvg';
 import { axisTitle, isReversed, quadrantCaptions } from '../../charts/describe';
-import { FOOTER_HEIGHT, headerLayout } from '../../charts/header';
+import { headerLayout, wantsCompactHeader } from '../../charts/header';
 import { Interactive, type Mark } from '../../charts/Interactive';
 import { placeLabels, type Box, type LabelCandidate } from '../../charts/labels';
 import { Marker } from '../../charts/markers';
@@ -14,7 +14,14 @@ import { formatValue } from '../../lib/format';
 import type { Entry } from '../data';
 import type { ResolvedMetric } from '../formula';
 import type { ColorBy } from '../spec';
-import { clipSegment, leastSquares, padded, rowsFor, tickDef, type ChartBase } from './common';
+import {
+  clipSegment,
+  formatTick,
+  leastSquares,
+  paddedNonNegative,
+  rowsFor,
+  type ChartBase,
+} from './common';
 import { POSITION_LABEL, POSITION_ORDER, scatterSummary } from './model';
 
 interface Props extends ChartBase {
@@ -43,7 +50,9 @@ export function BuilderScatter(props: Props) {
   const { id, title, subtitles, sources, width, theme, highlight, paint, onToggle } = props;
   const { entries, x: xSlot, y: ySlot, size, colorBy, color, fit, medians, labelAll } = props;
   const narrow = width < 560;
-  const header = headerLayout(width, title, subtitles);
+  const header = headerLayout(width, title, subtitles, {
+    compact: wantsCompactHeader(width, props.height),
+  });
   const pad = header.padding;
   const xDef = xSlot.def;
   const yDef = ySlot.def;
@@ -71,12 +80,12 @@ export function BuilderScatter(props: Props) {
   const plotTop = header.height + 18 + legend.rows * 26 + 22;
   const below = narrow ? 52 : 50;
   const plotHeight = props.height
-    ? Math.max(120, props.height - plotTop - below - FOOTER_HEIGHT)
+    ? Math.max(120, props.height - plotTop - below - header.footer)
     : Math.round(Math.max(300, Math.min(620, width * (narrow ? 0.95 : 0.56))));
   const plotLeft = pad + (narrow ? 40 : 50);
   const plotRight = width - pad - 6;
   const plotBottom = plotTop + plotHeight;
-  const height = plotBottom + below + FOOTER_HEIGHT;
+  const height = plotBottom + below + header.footer;
   const plotBox = { x0: plotLeft, y0: plotTop, x1: plotRight, y1: plotBottom };
 
   const valid = useMemo(
@@ -90,8 +99,8 @@ export function BuilderScatter(props: Props) {
   );
 
   const { xs, ys } = useMemo(() => {
-    const [x0, x1] = padded(valid.map((e) => e.values[xSlot.id] ?? 0));
-    const [y0, y1] = padded(valid.map((e) => e.values[ySlot.id] ?? 0));
+    const [x0, x1] = paddedNonNegative(valid.map((e) => e.values[xSlot.id] ?? 0));
+    const [y0, y1] = paddedNonNegative(valid.map((e) => e.values[ySlot.id] ?? 0));
     return {
       xs: scaleLinear()
         .domain(isReversed(xDef) ? [x1, x0] : [x0, x1])
@@ -114,7 +123,7 @@ export function BuilderScatter(props: Props) {
     // Area, not radius, follows the value, measured from the smallest value shown.
     return scaleSqrt()
       .domain([0, hi - lo || 1])
-      .range(labelAll ? [3, 16] : [2, 12])
+      .range(labelAll ? [3, 13] : [2.5, 9])
       .clamp(true);
   }, [size, valid, labelAll]);
   const sizeMin = useMemo(() => {
@@ -183,7 +192,15 @@ export function BuilderScatter(props: Props) {
     const a = { x: xs(d0), y: ys(f.intercept + f.slope * d0) };
     const b = { x: xs(d1), y: ys(f.intercept + f.slope * d1) };
     const clipped = clipSegment(a, b, plotBox);
-    return clipped ? { fit: f, a: clipped[0], b: clipped[1] } : null;
+    if (!clipped) return null;
+    const [start, end] = clipped;
+    const text = `Line of best fit, r = ${f.r.toFixed(2)}`;
+    return {
+      fit: f,
+      a: start,
+      b: end,
+      label: { text, x: end.x - 4, y: end.y + (end.y < plotTop + 20 ? 16 : -8) },
+    };
     // plotBox is derived from the four plot edges listed here.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [fit, valid, xSlot.id, ySlot.id, xs, ys, plotLeft, plotRight, plotTop, plotBottom]);
@@ -264,7 +281,22 @@ export function BuilderScatter(props: Props) {
       y1: p.y + p.r + 1,
     }));
     obstacles.push(...captions.map((c) => c.box));
-    return placeLabels(candidates, plotBox, 12, { obstacles });
+    // Rule and fit-line labels are fixed; point labels go around them.
+    const textBox = (x: number, y: number, text: string, size: number, anchor: 'start' | 'end') => {
+      const w = textWidth(text, size);
+      const x0 = anchor === 'start' ? x : x - w;
+      return { x0: x0 - 2, y0: y - size, x1: x0 + w + 2, y1: y + 3 };
+    };
+    if (xMedian !== null)
+      obstacles.push(
+        textBox(xs(xMedian) + 4, plotTop + 10, `Median ${formatValue(xMedian, xDef)}`, 11, 'start'),
+      );
+    if (yMedian !== null)
+      obstacles.push(
+        textBox(plotRight - 4, ys(yMedian) - 5, `Median ${formatValue(yMedian, yDef)}`, 11, 'end'),
+      );
+    if (line) obstacles.push(textBox(line.label.x, line.label.y, line.label.text, 12, 'end'));
+    return placeLabels(candidates, plotBox, 12, { obstacles, leaders: true });
     // plotBox is derived from the four plot edges listed here.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [
@@ -280,6 +312,9 @@ export function BuilderScatter(props: Props) {
     xSlot.id,
     ySlot.id,
     captions,
+    line,
+    xDef,
+    yDef,
     plotLeft,
     plotRight,
     plotTop,
@@ -342,7 +377,7 @@ export function BuilderScatter(props: Props) {
                   fill={theme.ink2}
                   textAnchor="middle"
                 >
-                  {formatValue(t, tickDef(xDef))}
+                  {formatTick(t, xTicks, xDef)}
                 </text>
               </g>
             ))}
@@ -356,7 +391,7 @@ export function BuilderScatter(props: Props) {
                   fill={theme.ink2}
                   textAnchor="end"
                 >
-                  {formatValue(t, tickDef(yDef))}
+                  {formatTick(t, yTicks, yDef)}
                 </text>
               </g>
             ))}
@@ -446,9 +481,43 @@ export function BuilderScatter(props: Props) {
                 </text>
               ))}
             </g>
+            {/* Names first, so their halos never cut into a neighbouring mark. */}
+            {labels.map((l) => {
+              const on = highlight.has(l.id);
+              return (
+                <g key={l.id}>
+                  {l.leader && (
+                    <line
+                      x1={l.leader.x1}
+                      y1={l.leader.y1}
+                      x2={l.leader.x2}
+                      y2={l.leader.y2}
+                      stroke={theme.ink2}
+                      strokeWidth={0.75}
+                    />
+                  )}
+                  <text
+                    x={l.x}
+                    y={l.y}
+                    fontSize={12}
+                    fontWeight={on ? 700 : 400}
+                    fill={theme.ink}
+                    textAnchor={l.anchor}
+                    paintOrder="stroke"
+                    stroke={theme.surface}
+                    strokeWidth={3}
+                    strokeLinejoin="round"
+                  >
+                    {l.text}
+                  </text>
+                </g>
+              );
+            })}
             {points.map((p) => {
               const on = highlight.has(p.entry.id);
               const context = !on && !labelAll && colorBy === 'none' && !size;
+              // Under a colour or size encoding, picks keep an ink ring and the rest recede.
+              const receded = !on && highlight.size > 0 && (colorBy !== 'none' || size !== null);
               return (
                 <Marker
                   key={p.entry.id}
@@ -458,7 +527,7 @@ export function BuilderScatter(props: Props) {
                   size={(on ? Math.max(p.r + 2, 6) : p.r) * 2}
                   fill={p.fill}
                   ring={context ? 'none' : on && colorBy !== 'none' ? theme.ink : theme.surface}
-                  opacity={context ? 0.6 : size ? 0.88 : 1}
+                  opacity={receded ? 0.35 : context ? 0.6 : size ? 0.75 : 1}
                 />
               );
             })}
@@ -474,8 +543,8 @@ export function BuilderScatter(props: Props) {
                   strokeLinecap="round"
                 />
                 <text
-                  x={line.b.x - 4}
-                  y={line.b.y + (line.b.y < plotTop + 20 ? 16 : -8)}
+                  x={line.label.x}
+                  y={line.label.y}
                   fontSize={12}
                   fontWeight={700}
                   fill={theme.ink}
@@ -485,30 +554,10 @@ export function BuilderScatter(props: Props) {
                   strokeWidth={3}
                   strokeLinejoin="round"
                 >
-                  {`Line of best fit, r = ${line.fit.r.toFixed(2)}`}
+                  {line.label.text}
                 </text>
               </g>
             )}
-            {labels.map((l) => {
-              const on = highlight.has(l.id);
-              return (
-                <text
-                  key={l.id}
-                  x={l.x}
-                  y={l.y}
-                  fontSize={12}
-                  fontWeight={on ? 700 : 400}
-                  fill={theme.ink}
-                  textAnchor={l.anchor}
-                  paintOrder="stroke"
-                  stroke={theme.surface}
-                  strokeWidth={3}
-                  strokeLinejoin="round"
-                >
-                  {l.text}
-                </text>
-              );
-            })}
             {active && (
               <circle
                 data-export="exclude"

@@ -51,6 +51,27 @@ export function tickDef(def: MetricDef): MetricDef {
   return { ...def, precision: Math.min(def.precision, def.unit === 'percent' ? 0 : 2) };
 }
 
+/**
+ * Tick labels with just the decimals the tick step needs: "1 2 3", "2.0 2.2 2.4",
+ * "45%", never "1.00 2.00".
+ */
+export function formatTick(value: number, ticks: readonly number[], def: MetricDef): string {
+  const step = ticks.length > 1 ? Math.abs((ticks[1] ?? 0) - (ticks[0] ?? 0)) : 1;
+  const decimals = step > 0 ? Math.max(0, Math.min(3, -Math.floor(Math.log10(step) + 1e-9))) : 0;
+  return formatValue(value, { ...def, precision: Math.min(decimals, def.precision) });
+}
+
+/**
+ * Extent with a little air, never crossing zero when every value sits on one side of
+ * it: a count or rate that cannot be negative never gets a negative axis.
+ */
+export function paddedNonNegative(values: readonly number[], air = 0.06): [number, number] {
+  const [lo, hi] = padded(values, air);
+  const min = Math.min(...values);
+  const max = Math.max(...values);
+  return [min >= 0 ? Math.max(0, lo) : lo, max <= 0 ? Math.min(0, hi) : hi];
+}
+
 /** A value with its percentile, for tooltips: "2.41 (87th percentile)". */
 export function valueWithRank(entry: Entry, slot: ResolvedMetric): string {
   const value = formatValue(entry.values[slot.id], slot.def);

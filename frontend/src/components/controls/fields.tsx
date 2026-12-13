@@ -18,6 +18,8 @@ interface SelectFieldProps<T extends string> {
   options?: Option<T>[] | undefined;
   groups?: OptionGroup<T>[] | undefined;
   hint?: ReactNode;
+  /** Label beside the select rather than above it, for toolbars. */
+  compact?: boolean;
 }
 
 export function SelectField<T extends string>({
@@ -27,11 +29,12 @@ export function SelectField<T extends string>({
   options,
   groups,
   hint,
+  compact = false,
 }: SelectFieldProps<T>) {
   const id = useId();
   const hintId = `${id}-hint`;
   return (
-    <div className={styles.field}>
+    <div className={compact ? `${styles.field} ${styles.inline}` : styles.field}>
       <label className={styles.label} htmlFor={id}>
         {label}
       </label>

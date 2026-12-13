@@ -2,6 +2,7 @@ import {
   useId,
   useRef,
   useState,
+  type CSSProperties,
   type FocusEvent,
   type KeyboardEvent,
   type ReactNode,
@@ -36,6 +37,10 @@ interface Props {
    * scaled to fit, so the preview is exactly the export. Omit to fit the screen.
    */
   layoutWidth?: number | undefined;
+  /** The artboard's layout height, when it has one, so the preview fits the screen. */
+  layoutHeight?: number | undefined;
+  /** A line under the artboard, such as its size and download dimensions. */
+  caption?: string | undefined;
   /** PNG width in pixels. Defaults to at least 1600. */
   exportWidth?: number | undefined;
   /** Extra controls for the toolbar, such as the artboard size. */
@@ -71,6 +76,21 @@ function LinkIcon() {
   );
 }
 
+function CheckIcon() {
+  return (
+    <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+      <path
+        d="m5 12.5 4.5 4.5L19 7.5"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="2.25"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </svg>
+  );
+}
+
 function SaveIcon() {
   return (
     <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
@@ -96,7 +116,7 @@ function SaveChart({
 }: {
   kind: ChartKind;
   title: string;
-  onMessage: (text: string) => void;
+  onMessage: (text: string, linkToCharts?: boolean) => void;
 }) {
   const location = useLocation();
   const session = useSession();
@@ -110,38 +130,33 @@ function SaveChart({
     return (
       <Link className={styles.button} to={`/sign-in?next=${next}`}>
         <SaveIcon />
-        Sign in to save
+        <span className={styles.label}>Sign in to save</span>
       </Link>
     );
   }
+  // Saving the same settings again updates the saved chart rather than adding one.
+  const saved = savedQuery === query;
   return (
-    <>
-      <button
-        type="button"
-        className={styles.button}
-        disabled={save.isPending}
-        onClick={() =>
-          save.mutate(
-            { kind, title, query },
-            {
-              onSuccess: (chart) => {
-                setSavedQuery(query);
-                onMessage(`Saved “${chart.title}” to My charts.`);
-              },
-              onError: (error) => onMessage(`Could not save the chart. ${errorMessage(error)}`),
+    <button
+      type="button"
+      className={styles.button}
+      disabled={save.isPending}
+      onClick={() =>
+        save.mutate(
+          { kind, title, query },
+          {
+            onSuccess: (chart) => {
+              setSavedQuery(query);
+              onMessage(`Saved “${chart.title}” to My charts.`, true);
             },
-          )
-        }
-      >
-        <SaveIcon />
-        Save
-      </button>
-      {savedQuery === query && (
-        <Link className={styles.textLink} to="/my-charts">
-          View My charts
-        </Link>
-      )}
-    </>
+            onError: (error) => onMessage(`Could not save the chart. ${errorMessage(error)}`),
+          },
+        )
+      }
+    >
+      {saved ? <CheckIcon /> : <SaveIcon />}
+      <span className={styles.label}>{saved ? 'Saved' : 'Save'}</span>
+    </button>
   );
 }
 
@@ -158,6 +173,8 @@ export function ChartFrame({
   table,
   busy,
   layoutWidth,
+  layoutHeight,
+  caption,
   exportWidth,
   tools,
 }: Props) {
@@ -167,9 +184,16 @@ export function ChartFrame({
   // drawn off screen for the moment of the export.
   const fitted = layoutWidth !== undefined && measured < layoutWidth * 0.7;
   const width = fitted ? measured : (layoutWidth ?? measured);
+  const onMat = layoutWidth !== undefined && !fitted;
   const [exportLayout, setExportLayout] = useState(false);
   const exportRef = useRef<HTMLDivElement>(null);
   const [message, setMessage] = useState('');
+  const [messageLink, setMessageLink] = useState(false);
+  const [copied, setCopied] = useState(false);
+  const say = (text: string, linkToCharts = false) => {
+    setMessage(text);
+    setMessageLink(linkToCharts);
+  };
   const [exporting, setExporting] = useState(false);
   const [tab, setTab] = useState<Tab>('chart');
   const [menuOpen, setMenuOpen] = useState(false);
@@ -191,27 +215,27 @@ export function ChartFrame({
       const element = tableRef.current?.querySelector('table');
       if (!element) return;
       downloadBlob(new Blob([tableToCsv(element)], { type: 'text/csv' }), `${name}.csv`);
-      setMessage(`Downloaded ${name}.csv.`);
+      say(`Downloaded ${name}.csv.`);
       return;
     }
     const svg = chartSvg();
     if (!svg) return;
     setExporting(true);
-    setMessage(format === 'png' ? 'Preparing image…' : 'Preparing SVG…');
+    say(format === 'png' ? 'Preparing image…' : 'Preparing SVG…');
     try {
       const text = serializeSvg(svg, await embeddedFontCss());
       if (format === 'svg') {
         downloadBlob(new Blob([text], { type: 'image/svg+xml' }), `${name}.svg`);
-        setMessage(`Downloaded ${name}.svg.`);
+        say(`Downloaded ${name}.svg.`);
       } else {
         const [, , w = '0', h = '0'] = (svg.getAttribute('viewBox') ?? '').split(' ');
         const scale = exportWidth ? exportWidth / Number(w) : exportScale(Number(w));
         const px = `${Math.round(Number(w) * scale)}x${Math.round(Number(h) * scale)}`;
         downloadBlob(await svgToPng(text, Number(w), Number(h), scale), `${name}-${px}.png`);
-        setMessage(`Downloaded ${name}-${px}.png.`);
+        say(`Downloaded ${name}-${px}.png.`);
       }
     } catch (error) {
-      setMessage(
+      say(
         `Could not create the ${format.toUpperCase()}: ${error instanceof Error ? error.message : 'unknown error'}.`,
       );
     } finally {
@@ -223,9 +247,11 @@ export function ChartFrame({
   const copyLink = async () => {
     try {
       await navigator.clipboard.writeText(window.location.href);
-      setMessage('Link copied. Anyone with it sees this exact chart.');
+      say('Link copied. Anyone with it sees this exact chart.');
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 2000);
     } catch {
-      setMessage('Copying is blocked in this browser. Copy the address bar instead.');
+      say('Copying is blocked in this browser. Copy the address bar instead.');
     }
   };
 
@@ -286,10 +312,10 @@ export function ChartFrame({
         </div>
         {tools && <div className={styles.tools}>{tools}</div>}
         <div className={styles.actions}>
-          <SaveChart kind={kind} title={title} onMessage={setMessage} />
+          <SaveChart kind={kind} title={title} onMessage={say} />
           <button type="button" className={styles.button} onClick={() => void copyLink()}>
-            <LinkIcon />
-            Copy link
+            {copied ? <CheckIcon /> : <LinkIcon />}
+            <span className={styles.label}>{copied ? 'Copied' : 'Copy link'}</span>
           </button>
           {/* A disclosure, not an ARIA menu: Tab moves through its three buttons. */}
           <div ref={menuRef} className={styles.menu}>
@@ -303,7 +329,7 @@ export function ChartFrame({
               {...menuItem}
             >
               <DownloadIcon />
-              Download
+              <span className={styles.label}>Download</span>
             </button>
             <ul id={`${id}-downloads`} className={styles.menuList} hidden={!menuOpen}>
               <li>
@@ -336,14 +362,38 @@ export function ChartFrame({
         aria-labelledby={`${id}-chart-tab`}
         hidden={tab !== 'chart'}
       >
-        <div ref={canvasRef} className={styles.canvas} aria-busy={busy}>
+        <div
+          ref={canvasRef}
+          className={onMat ? `${styles.canvas} ${styles.mat}` : styles.canvas}
+          aria-busy={busy}
+        >
           {busy && <div className={styles.progress} aria-hidden="true" />}
-          {width > 0 && children(width)}
+          {width > 0 &&
+            (onMat ? (
+              // The artboard keeps its proportions and scales to fit the screen, so the
+              // whole chart is in view while it is edited.
+              <div
+                className={styles.artboard}
+                data-fixed-height={layoutHeight ? '' : undefined}
+                style={
+                  {
+                    '--art-w': `${String(layoutWidth)}px`,
+                    '--art-ratio': layoutHeight ? layoutHeight / layoutWidth : 1,
+                  } as CSSProperties
+                }
+              >
+                {children(width)}
+              </div>
+            ) : (
+              children(width)
+            ))}
         </div>
-        {fitted && (
+        {fitted ? (
           <p className={styles.fitNote}>
             Fitted to your screen. Downloads use the full {layoutWidth * 2}-pixel layout.
           </p>
+        ) : (
+          caption && <p className={styles.fitNote}>{caption}</p>
         )}
         {exportLayout && layoutWidth !== undefined && (
           <div ref={exportRef} className={styles.offscreen} aria-hidden="true">
@@ -363,9 +413,27 @@ export function ChartFrame({
       >
         {table}
       </div>
-      <p className={styles.status} role="status">
-        {message}
-      </p>
+      {/* A toast by the corner of the screen, next to where people look after acting. */}
+      <div className={styles.toast} role="status" data-empty={message ? undefined : ''}>
+        {message && (
+          <>
+            <span>{message}</span>
+            {messageLink && (
+              <Link className={styles.toastLink} to="/my-charts">
+                View My charts
+              </Link>
+            )}
+            <button
+              type="button"
+              className={styles.toastClose}
+              aria-label="Dismiss"
+              onClick={() => say('')}
+            >
+              ×
+            </button>
+          </>
+        )}
+      </div>
     </div>
   );
 }

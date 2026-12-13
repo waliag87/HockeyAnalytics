@@ -135,7 +135,12 @@ Any metric slot also takes a formula, written `op:a:b` in the URL (`div`, `sub`,
 `mul`), for example `metric=sub:goals_per60:ixg_per60` for finishing above expected. The
 first four highlighted players or teams get their own colours from a colour-vision-safe
 palette; everyone else stays in the background. Charts are laid out on a fixed artboard
-(16:9, 4:5, square, article width or fit screen) and export at twice that size. Links to
+(16:9, 4:5, square, article width or fit screen) and export at twice that size. What
+the preview shows is what downloads: on a fixed artboard, bars and grid rows shrink to fit
+and the builder says when some did not. Wide artboards use a compact header. When every
+value sits far from zero, ranked bars become a dot plot on a trimmed axis. The background
+follows the site theme unless you pick light or dark. On phones the settings open as a
+sheet from the "Edit chart" button. Links to
 the retired `/studio/scatter` and `/studio/leaderboard` pages redirect to the matching
 builder chart.
 

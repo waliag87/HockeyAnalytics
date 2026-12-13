@@ -14,6 +14,8 @@ export interface PlacedLabel {
   x: number;
   y: number;
   anchor: 'start' | 'middle' | 'end';
+  /** A thin line from the point to a label set further out, when one was needed. */
+  leader?: { x1: number; y1: number; x2: number; y2: number };
 }
 
 export interface Box {
@@ -28,14 +30,20 @@ const overlaps = (a: Box, b: Box) => a.x0 < b.x1 && b.x0 < a.x1 && a.y0 < b.y1 &
 /**
  * Places labels in priority order, trying right, left, above, below and then the
  * four diagonals of each point. A label may not overlap another label, an obstacle
- * (every point marker, fixed captions) or leave the bounds; labels that cannot be
- * placed are dropped (their values remain in the tooltip and data table).
+ * (every point marker, rule labels, fixed captions) or leave the bounds. With
+ * `leaders`, a label that fits nowhere next to its point is set further out with a
+ * leader line; labels that still cannot be placed are dropped (their values remain
+ * in the tooltip and data table).
  */
 export function placeLabels(
   candidates: readonly LabelCandidate[],
   bounds: Box,
   fontSize: number,
-  { gap = 7, obstacles = [] }: { gap?: number; obstacles?: readonly Box[] } = {},
+  {
+    gap = 7,
+    obstacles = [],
+    leaders = false,
+  }: { gap?: number; obstacles?: readonly Box[]; leaders?: boolean } = {},
 ): PlacedLabel[] {
   const placed: PlacedLabel[] = [];
   const boxes: Box[] = [...obstacles];
@@ -60,14 +68,49 @@ export function placeLabels(
       at(c.x - d, c.y - d, 'end'),
       at(c.x - d, c.y + d + h * 0.7, 'end'),
     ];
-    const fit = options.find(
-      ([, box]) =>
-        box.x0 >= bounds.x0 &&
-        box.x1 <= bounds.x1 &&
-        box.y0 >= bounds.y0 &&
-        box.y1 <= bounds.y1 &&
-        !boxes.some((b) => overlaps(b, box)),
-    );
+    const free = ([, box]: [PlacedLabel, Box]) =>
+      box.x0 >= bounds.x0 &&
+      box.x1 <= bounds.x1 &&
+      box.y0 >= bounds.y0 &&
+      box.y1 <= bounds.y1 &&
+      !boxes.some((b) => overlaps(b, box));
+    let fit = options.find(free);
+    if (!fit && leaders) {
+      // Further out, in eight directions, joined to the point by a leader line.
+      for (const reach of [16, 22, 28]) {
+        for (const [dx, dy] of [
+          [1, 0],
+          [-1, 0],
+          [0, -1],
+          [0, 1],
+          [0.7, -0.7],
+          [-0.7, -0.7],
+          [0.7, 0.7],
+          [-0.7, 0.7],
+        ] as const) {
+          const ex = c.x + dx * reach;
+          const ey = c.y + dy * reach;
+          const anchor = dx > 0.1 ? 'start' : dx < -0.1 ? 'end' : 'middle';
+          const baseline = dy < -0.1 ? ey - 1 : dy > 0.1 ? ey + h * 0.8 : ey + h * 0.35;
+          const option = at(
+            ex + (anchor === 'start' ? 2 : anchor === 'end' ? -2 : 0),
+            baseline,
+            anchor,
+          );
+          if (!free(option)) continue;
+          const start = gap * 0.6;
+          fit = [
+            {
+              ...option[0],
+              leader: { x1: c.x + dx * start, y1: c.y + dy * start, x2: ex, y2: ey },
+            },
+            option[1],
+          ];
+          break;
+        }
+        if (fit) break;
+      }
+    }
     if (fit) {
       placed.push(fit[0]);
       boxes.push(fit[1]);

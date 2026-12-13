@@ -111,17 +111,18 @@ export function StudioLayout({ title, intro, controls, children }: StudioLayoutP
         <h1>{title}</h1>
         <p>{intro}</p>
       </header>
-      <section className={styles.controls} aria-labelledby="settings-heading">
-        <h2 id="settings-heading" className={styles.panelTitle}>
-          Settings
-        </h2>
-        <div className={styles.controlStack}>{controls}</div>
-      </section>
+      {/* The chart first in reading order; the grid puts settings on the left. */}
       <section className={styles.output} aria-labelledby="chart-heading">
         <h2 id="chart-heading" className="visually-hidden">
           Chart
         </h2>
         {children}
+      </section>
+      <section className={styles.controls} aria-labelledby="settings-heading">
+        <h2 id="settings-heading" className={styles.panelTitle}>
+          Settings
+        </h2>
+        <div className={styles.controlStack}>{controls}</div>
       </section>
     </div>
   );

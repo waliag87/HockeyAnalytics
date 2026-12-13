@@ -208,10 +208,86 @@ a.button {
   height: 1.1rem;
 }
 
-.status {
-  color: var(--ink-2);
+.toast {
+  position: fixed;
+  right: var(--s-4);
+  bottom: var(--s-4);
+  z-index: 40;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-1) var(--s-3);
+  max-width: min(26rem, calc(100vw - 2 * var(--s-4)));
+  padding: var(--s-2) var(--s-2) var(--s-2) var(--s-4);
+  border-radius: var(--radius-panel);
+  background: var(--ink);
+  color: var(--surface);
   font-size: var(--t-sm);
-  min-height: 1.4em;
+  font-weight: 600;
+  box-shadow: var(--shadow-pop);
+}
+
+.toast[data-empty] {
+  padding: 0;
+  box-shadow: none;
+}
+
+.toastLink {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--target);
+  color: inherit;
+  font-weight: 700;
+  text-decoration: underline;
+  text-underline-offset: 0.15em;
+}
+
+.toastClose {
+  display: grid;
+  place-items: center;
+  width: var(--target);
+  height: var(--target);
+  margin-left: auto;
+  border: 0;
+  border-radius: var(--radius-control);
+  background: none;
+  color: inherit;
+  font-size: 1.5rem;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.toastLink:focus-visible,
+.toastClose:focus-visible {
+  outline: 3px solid var(--focus);
+  outline-offset: 1px;
+}
+
+/* Phones: one toolbar row of icon buttons (their names stay for screen readers). */
+@media (max-width: 40rem) {
+  .actions {
+    gap: var(--s-1);
+  }
+
+  .button,
+  .primary {
+    justify-content: center;
+    width: var(--target);
+    padding: 0;
+  }
+
+  .label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    white-space: nowrap;
+  }
+
+  .toast {
+    bottom: calc(var(--s-4) + 4.5rem);
+  }
 }
 
 .tableRegion {
@@ -224,6 +300,27 @@ a.button {
 
 .tableRegion:focus-visible {
   outline: 3px solid var(--focus);
+}
+
+.mat {
+  padding: var(--s-5);
+  background: var(--surface-sunken);
+}
+
+.artboard {
+  width: min(100%, calc(var(--art-w) * 1.25));
+  margin-inline: auto;
+}
+
+/* The sheet itself floats on the mat; the hint under it sits on the mat. */
+.artboard svg[data-chart] {
+  border-radius: 3px;
+  box-shadow: var(--shadow-pop);
+}
+
+/* A fixed-height artboard is never taller than the space under the toolbar. */
+.artboard[data-fixed-height] {
+  width: min(100%, calc(var(--art-w) * 1.25), calc((100dvh - 15rem) / var(--art-ratio)));
 }
 
 .fitNote {

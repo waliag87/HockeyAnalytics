@@ -63,7 +63,8 @@ export const ARTBOARDS: Record<
     height: null,
   },
 };
-export type Background = 'light' | 'dark';
+/** The chart's background: the site's current theme, or always light or dark. */
+export type Background = 'auto' | 'light' | 'dark';
 export type Scale = 'value' | 'percentile';
 
 export interface BuilderSpec extends BaseState {
@@ -203,7 +204,8 @@ export function readBuilder(params: URLSearchParams, catalog: Catalog): BuilderS
     title: readText(params, 'title'),
     subtitle: readText(params, 'sub'),
     artboard: readArtboard(params),
-    background: params.get('bg') === 'dark' ? 'dark' : 'light',
+    background:
+      params.get('bg') === 'dark' ? 'dark' : params.get('bg') === 'light' ? 'light' : 'auto',
   };
 }
 
@@ -264,7 +266,7 @@ export function writeBuilder(spec: BuilderSpec): URLSearchParams {
     title: spec.title ?? undefined,
     sub: spec.subtitle ?? undefined,
     art: spec.artboard === 'wide' ? undefined : spec.artboard,
-    bg: spec.background === 'dark' ? 'dark' : undefined,
+    bg: spec.background === 'auto' ? undefined : spec.background,
   });
 }
 

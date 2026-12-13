@@ -2,7 +2,7 @@ import { catalog, skaterMetrics, teamMetrics } from '../test/fixtures';
 import { contrastRatio, percentileScale } from '../lib/color';
 import { lightChartTheme } from '../theme/chartTheme';
 import type { Entry, Frame } from './data';
-import { autoTitle, legacyBuilderSearch, listNames } from './describe';
+import { autoDescription, autoTitle, legacyBuilderSearch, listNames, versus } from './describe';
 import { resolveMetric, type ResolvedMetric } from './formula';
 import { readBuilder, slotsOf, writeBuilder, type BuilderSpec } from './spec';
 import { clipSegment, focusPaint, leastSquares, padded } from './charts/common';
@@ -47,7 +47,7 @@ describe('builder URL state', () => {
       y: 'goals_per60',
       colorBy: 'none',
       artboard: 'wide',
-      background: 'light',
+      background: 'auto',
       count: 20,
     });
   });
@@ -63,7 +63,7 @@ describe('builder URL state', () => {
       picks: ['1', '2'],
       count: 20,
       artboard: 'wide',
-      background: 'light',
+      background: 'auto',
       colorBy: 'none',
       color: null,
     });
@@ -108,7 +108,9 @@ describe('builder URL state', () => {
 describe('builder words', () => {
   it('writes short automatic titles', () => {
     const scatter = read('chart=scatter&x=xgf_per60&y=xga_per60');
-    expect(autoTitle(scatter, slotsOf(scatter, skaterMetrics), [])).toBe('xGF/60 vs xGA/60');
+    expect(autoTitle(scatter, slotsOf(scatter, skaterMetrics), [])).toBe(
+      'Expected goals for vs against per 60',
+    );
     const bar = read('chart=bar&metric=points_per60&order=asc');
     expect(autoTitle(bar, slotsOf(bar, skaterMetrics), [])).toBe('Lowest points per 60');
     const swarm = read('chart=distribution&metric=points_per60&pos=D');
@@ -118,6 +120,24 @@ describe('builder words', () => {
     const grid = read('chart=heatmap&entity=teams&n=10');
     expect(autoTitle(grid, slotsOf(grid, teamMetrics), [])).toBe('Top 10 teams at a glance');
     expect(autoTitle(grid, slotsOf(grid, teamMetrics), ['A', 'B'])).toBe('A and B at a glance');
+  });
+
+  it('joins metric names on their shared words', () => {
+    expect(versus('Expected goals for per 60', 'Expected goals against per 60')).toBe(
+      'Expected goals for vs against per 60',
+    );
+    expect(versus('Goals per 60', 'Points per 60')).toBe('Goals vs points per 60');
+    expect(versus('PDO', 'Expected goal share')).toBe('PDO vs expected goal share');
+  });
+
+  it('says which end a ranking starts from, for metrics where lower is better', () => {
+    const spec = read('chart=bar&entity=teams&metric=xga_per60');
+    const slots = slotsOf(spec, teamMetrics);
+    expect(autoDescription(spec, slots, 32, null, false)).toBe(
+      'Expected goals against per 60, lowest (best) first, among 32 teams.',
+    );
+    const worst = { ...spec, order: 'asc' as const };
+    expect(autoTitle(worst, slots, [])).toBe('Highest expected goals against per 60');
   });
 
   it('lists names in plain English', () => {

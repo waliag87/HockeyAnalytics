@@ -3,7 +3,7 @@ import type { MetricDef } from '../../api/types';
 import { SelectField } from '../../components/controls/fields';
 import { metricOptions } from './metricOptions';
 import { metricGroups } from '../../pages/studio/options';
-import { OPS, formulaId, parseFormula, resolveMetric, type Op } from '../formula';
+import { OPS, formulaId, parseFormula, partnerOf, resolveMetric, type Op } from '../formula';
 import styles from './BuilderControls.module.css';
 
 interface FormulaEditorProps {
@@ -22,8 +22,10 @@ export function FormulaEditor({ defs, initial, seed, onApply, onCancel }: Formul
   const parsed = initial ? parseFormula(initial) : null;
   const start = parsed?.a ?? (seed && defs.some((d) => d.id === seed) ? seed : defs[0]?.id) ?? '';
   const [a, setA] = useState(start);
-  const [op, setOp] = useState<Op>(parsed?.op ?? 'div');
-  const [b, setB] = useState(parsed?.b ?? defs.find((d) => d.id !== start)?.id ?? '');
+  const partner = partnerOf(start, defs);
+  // Goals against expected goals reads best as a difference; for/against as a ratio.
+  const [op, setOp] = useState<Op>(parsed?.op ?? (partner && /^goals/.test(start) ? 'sub' : 'div'));
+  const [b, setB] = useState(parsed?.b ?? partner ?? '');
   const groups = metricGroups(defs);
   const preview = resolveMetric(formulaId({ op, a, b }), defs);
   return (
@@ -47,7 +49,13 @@ export function FormulaEditor({ defs, initial, seed, onApply, onCancel }: Formul
           ))}
         </div>
       </fieldset>
-      <SelectField label="Second metric" value={b} onChange={setB} groups={groups} />
+      <SelectField
+        label="Second metric"
+        value={b}
+        onChange={setB}
+        options={b ? undefined : [{ value: '', label: 'Choose a metric' }]}
+        groups={groups}
+      />
       <p className={styles.preview} aria-live="polite">
         {preview ? (
           <>
@@ -61,7 +69,7 @@ export function FormulaEditor({ defs, initial, seed, onApply, onCancel }: Formul
         <button
           type="button"
           className={styles.primary}
-          disabled={!preview || a === b}
+          disabled={!preview || !b || a === b}
           onClick={() => preview && onApply(preview.id)}
         >
           Use formula
@@ -70,7 +78,7 @@ export function FormulaEditor({ defs, initial, seed, onApply, onCancel }: Formul
           Cancel
         </button>
       </div>
-      {a === b && <p className={styles.note}>Choose two different metrics.</p>}
+      {a === b && b !== '' && <p className={styles.note}>Choose two different metrics.</p>}
     </div>
   );
 }

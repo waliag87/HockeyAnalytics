@@ -34,3 +34,17 @@ it('keeps labels inside the plot and drops what cannot fit', () => {
   }));
   expect(placeLabels(crowd, bounds, 12).length).toBeLessThan(6);
 });
+
+it('sets a crowded label further out with a leader line when asked', () => {
+  const crowd = [
+    { id: 'a', text: 'AAA', x: 200, y: 150 },
+    { id: 'b', text: 'BBB', x: 203, y: 150 },
+    { id: 'c', text: 'CCC', x: 200, y: 153 },
+    { id: 'd', text: 'DDD', x: 203, y: 153 },
+  ];
+  const without = placeLabels(crowd, bounds, 12);
+  const withLeaders = placeLabels(crowd, bounds, 12, { leaders: true });
+  expect(withLeaders.length).toBeGreaterThanOrEqual(without.length);
+  expect(withLeaders.some((l) => l.leader)).toBe(true);
+  expect(without.some((l) => l.leader)).toBe(false);
+});

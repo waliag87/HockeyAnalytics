@@ -138,3 +138,25 @@ export function median(sorted: readonly number[]): number | null {
   const hi = sorted[mid] ?? 0;
   return sorted.length % 2 ? hi : ((sorted[mid - 1] ?? hi) + hi) / 2;
 }
+
+/** "For" metrics and their "against" partners: the most common thing to combine. */
+const PAIRS: readonly [RegExp, string][] = [
+  [/^xgf/, 'xga'],
+  [/^gf/, 'ga'],
+  [/^cf/, 'ca'],
+  [/^ff/, 'fa'],
+  [/^sf/, 'sa'],
+  [/^hdcf/, 'hdca'],
+  [/^goals_per60$/, 'ixg_per60'],
+  [/^goals$/, 'ixg'],
+];
+
+/** The natural partner of a metric, if the catalog has one: xGF/60 pairs with xGA/60. */
+export function partnerOf(id: string, defs: readonly MetricDef[]): string | null {
+  for (const [pattern, swap] of PAIRS) {
+    if (!pattern.test(id)) continue;
+    const candidate = id.replace(pattern, swap);
+    if (candidate !== id && defs.some((d) => d.id === candidate)) return candidate;
+  }
+  return null;
+}

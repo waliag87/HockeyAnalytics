@@ -27,7 +27,43 @@ export function listNames(names: readonly string[]): string {
   return `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`;
 }
 
-/** A short default title; the full metric names go in the subtitle. */
+/**
+ * Two metric names joined with "vs", sharing their common words: "Expected goals for
+ * per 60" and "Expected goals against per 60" become "Expected goals for vs against
+ * per 60".
+ */
+export function versus(a: string, b: string): string {
+  const wa = a.split(' ');
+  const wb = b.split(' ');
+  let head = 0;
+  while (head < wa.length - 1 && head < wb.length - 1 && wa[head] === wb[head]) head++;
+  let tail = 0;
+  while (
+    tail < wa.length - head - 1 &&
+    tail < wb.length - head - 1 &&
+    wa[wa.length - 1 - tail] === wb[wb.length - 1 - tail]
+  )
+    tail++;
+  if (head === 0 && tail === 0) return `${a} vs ${midSentence(b)}`;
+  const prefix = wa.slice(0, head);
+  const suffix = wa.slice(wa.length - tail);
+  const second = wb.slice(head, wb.length - tail).join(' ');
+  return [
+    ...prefix,
+    ...wa.slice(head, wa.length - tail),
+    'vs',
+    head === 0 ? midSentence(second) : second,
+    ...suffix,
+  ].join(' ');
+}
+
+/** True when a bar chart's first bar holds the lowest value. */
+function lowestFirst(spec: BuilderSpec, slot: ResolvedMetric): boolean {
+  const lowerWins = spec.scale === 'value' && slot.def.polarity === 'lower_is_better';
+  return spec.order === 'asc' ? !lowerWins : lowerWins;
+}
+
+/** A short default title in words; the details go in the subtitle. */
 export function autoTitle(
   spec: BuilderSpec,
   slots: readonly ResolvedMetric[],
@@ -37,12 +73,14 @@ export function autoTitle(
   if (!first) return 'Chart';
   const noun = entityNoun(spec);
   switch (spec.chart) {
-    case 'scatter':
-      return second ? `${first.def.short_label} vs ${second.def.short_label}` : first.def.label;
+    case 'scatter': {
+      if (!second) return first.def.label;
+      const words = versus(first.def.label, second.def.label);
+      return words.length <= 40 ? words : `${first.def.short_label} vs ${second.def.short_label}`;
+    }
     case 'bar':
-      return spec.order === 'asc'
-        ? `Lowest ${midSentence(first.def.label)}`
-        : `${first.def.label} leaders`;
+      if (spec.order === 'desc') return `${first.def.label} leaders`;
+      return `${lowestFirst(spec, first) ? 'Lowest' : 'Highest'} ${midSentence(first.def.label)}`;
     case 'distribution':
       return `${first.def.label} across all ${noun}`;
     case 'trend':
@@ -81,13 +119,18 @@ export function autoDescription(
           ? `Colour shows ${midSentence(label(spec.color))} percentile.`
           : '',
       ].filter(Boolean);
+      const direction = (slot: ResolvedMetric | undefined) =>
+        slot?.def.polarity === 'lower_is_better'
+          ? `lower ${midSentence(slot.def.label)}`
+          : `higher ${midSentence(slot?.def.label ?? '')}`;
       return [
-        `${first?.def.label} across, ${midSentence(second?.def.label ?? '')} up; ${who}.`,
+        `Each dot is one of ${who}. Further right means ${direction(first)}; higher up means ${direction(second)}.`,
         ...extras,
       ].join(' ');
     }
     case 'bar':
-      return `${first?.def.label}${pct}, ${spec.order === 'asc' ? 'lowest' : 'highest'} first, among ${who}.`;
+      if (!first) return '';
+      return `${first.def.label}${pct}, ${lowestFirst(spec, first) ? 'lowest' : 'highest'}${lowestFirst(spec, first) && spec.order === 'desc' ? ' (best)' : ''} first, among ${who}.`;
     case 'distribution':
       return `Each dot is one of ${who}. Dashed lines mark the median.`;
     case 'trend':

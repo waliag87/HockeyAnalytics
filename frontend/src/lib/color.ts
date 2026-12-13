@@ -48,3 +48,17 @@ export function percentileScale(stops: readonly string[]): (percentile: number) 
     .clamp(true);
   return (p) => scale(p);
 }
+
+/**
+ * A series colour adjusted, if needed, to read as text on a surface (at least 4.5:1),
+ * by mixing it toward the theme's ink: end labels keep their line's hue.
+ */
+export function textSafe(colour: string, surface: string, ink: string, target = 4.5): string {
+  if (contrastRatio(colour, surface) >= target) return colour;
+  const mix = interpolateLab(colour, ink);
+  for (let t = 0.1; t < 1; t += 0.1) {
+    const candidate = mix(t);
+    if (contrastRatio(candidate, surface) >= target) return candidate;
+  }
+  return ink;
+}

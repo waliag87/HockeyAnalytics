@@ -177,12 +177,33 @@ describe('chart builder', () => {
     await expectNoAxeViolations(container);
   });
 
+  it('opens the settings as a sheet on small screens and returns focus on close', async () => {
+    const user = userEvent.setup();
+    renderRoute('/make?chart=bar&entity=teams&metric=xga_per60');
+    const edit = await screen.findByRole('button', { name: 'Edit chart' });
+    expect(edit).toHaveAttribute('aria-expanded', 'false');
+    expect(document.activeElement).not.toBe(screen.getByRole('button', { name: 'Done' }));
+    await user.click(edit);
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Done' })).toHaveFocus());
+    expect(screen.getByRole('complementary', { name: 'Chart settings' })).toHaveAttribute(
+      'data-open',
+    );
+    await user.keyboard('{Escape}');
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Edit chart' })).toHaveFocus());
+    expect(screen.getByRole('button', { name: 'Edit chart' })).toHaveAttribute(
+      'aria-expanded',
+      'false',
+    );
+  });
+
   it('plots teams on a scatter and focuses a chosen team', async () => {
     const user = userEvent.setup();
     const { router, container } = renderRoute(
       '/make?chart=scatter&entity=teams&x=xgf_per60&y=xga_per60',
     );
-    expect(await screen.findByRole('img', { name: /xGF\/60 vs xGA\/60/ })).toBeInTheDocument();
+    expect(
+      await screen.findByRole('img', { name: 'Expected goals for vs against per 60' }),
+    ).toBeInTheDocument();
     expect(screen.queryByRole('spinbutton', { name: 'Minimum ice time' })).not.toBeInTheDocument();
     await user.selectOptions(screen.getByRole('combobox', { name: 'Add a team' }), 'TOR');
     await waitFor(() => expect(search(router).get('picks')).toBe('TOR'));
@@ -200,7 +221,7 @@ describe('chart builder', () => {
     await user.selectOptions(screen.getByRole('combobox', { name: 'Order' }), 'asc');
     await waitFor(() => expect(search(router).get('order')).toBe('asc'));
     expect(await screen.findByRole('img', { name: /^Lowest/ })).toBeInTheDocument();
-    await user.click(screen.getByRole('radio', { name: 'Beeswarm' }));
+    await user.click(screen.getByRole('radio', { name: 'Swarm' }));
     await waitFor(() => expect(search(router).get('chart')).toBe('distribution'));
     expect(search(router).get('metric')).toBe('points_per60');
     expect(await screen.findByRole('img', { name: /across all skaters/ })).toBeInTheDocument();

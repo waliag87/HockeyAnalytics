@@ -42,6 +42,15 @@ function HeroChart({ catalog }: { catalog: Catalog }) {
   const picks = [best(HERO_X, 1), best(HERO_Y, -1)].filter(
     (id, i, all): id is string => id !== undefined && all.indexOf(id) === i,
   );
+  // Say why the two coloured teams are coloured.
+  const nameOf = (id: string | undefined) => frame?.entries.find((e) => e.id === id)?.name;
+  const [attack, defence] = [nameOf(picks[0]), nameOf(picks[1])];
+  const highlighted =
+    attack && defence
+      ? `In colour: ${attack}, most expected goals for; ${defence}, fewest against.`
+      : attack
+        ? `In colour: ${attack}, best at both ends.`
+        : null;
   const link = `/make?chart=scatter&entity=teams&season=${season.id}&sit=5v5&x=${HERO_X}&y=${HERO_Y}&picks=${picks.join(',')}`;
   return (
     <figure className={styles.heroFigure}>
@@ -52,6 +61,7 @@ function HeroChart({ catalog }: { catalog: Catalog }) {
             title="Who controls play at 5-on-5"
             subtitles={[
               `Expected goals for and against per 60 minutes, every team, ${season.label}. Up and right is better.`,
+              ...(highlighted ? [highlighted] : []),
             ]}
             entries={frame.entries}
             x={x}

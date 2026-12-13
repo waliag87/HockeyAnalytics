@@ -2,14 +2,17 @@
 .builder {
   display: grid;
   grid-template-columns: 21rem minmax(0, 1fr);
+  grid-template-areas: 'rail main';
   gap: var(--s-5);
   align-items: start;
 }
 
+/* The rail fits the screen below the site header, so its end is never out of reach. */
 .rail {
   position: sticky;
   top: var(--s-4);
-  max-height: calc(100dvh - 2 * var(--s-4));
+  grid-area: rail;
+  max-height: calc(100dvh - var(--header-height, 4.5rem) - 2 * var(--s-4));
   overflow-y: auto;
   overscroll-behavior: contain;
   border: 1px solid var(--line);
@@ -19,6 +22,38 @@
 
 .rail:focus-visible {
   outline: 3px solid var(--focus);
+}
+
+/* A fade at the bottom edge says there is more below. */
+.rail::after {
+  content: '';
+  position: sticky;
+  bottom: 0;
+  display: block;
+  height: var(--s-6);
+  margin-top: calc(-1 * var(--s-6));
+  background: linear-gradient(transparent, var(--surface));
+  pointer-events: none;
+}
+
+.sheetDone {
+  display: none;
+}
+
+.canvasSection {
+  display: none;
+}
+
+.toolbarCanvas {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-3);
+}
+
+.emptyActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-2);
 }
 
 .railHead {
@@ -210,6 +245,7 @@
 }
 
 .main {
+  grid-area: main;
   min-width: 0;
 }
 
@@ -249,17 +285,71 @@
 @media (max-width: 60rem) {
   .builder {
     grid-template-columns: minmax(0, 1fr);
+    grid-template-areas: 'main';
   }
 
-  .main {
-    order: -1;
-  }
-
+  /* Settings open as a sheet over the lower part of the screen; the chart stays in view. */
   .rail {
-    position: static;
-    max-height: none;
-    overflow: visible;
-    scroll-margin-top: var(--s-4);
+    position: fixed;
+    inset: auto 0 0;
+    z-index: 30;
+    display: none;
+    max-height: 62dvh;
+    border-bottom: 0;
+    border-radius: var(--radius-panel) var(--radius-panel) 0 0;
+    box-shadow: var(--shadow-pop);
+  }
+
+  .rail[data-open] {
+    display: block;
+  }
+
+  .railHead {
+    position: sticky;
+    top: 0;
+    z-index: 1;
+    background: var(--surface);
+  }
+
+  .railHead::before {
+    content: '';
+    position: absolute;
+    top: 6px;
+    left: 50%;
+    width: 2.5rem;
+    height: 4px;
+    border-radius: 2px;
+    background: var(--line-strong);
+    transform: translateX(-50%);
+  }
+
+  .sheetDone {
+    display: inline-flex;
+    align-items: center;
+    min-height: var(--target);
+    padding: 0 var(--s-4);
+    border: 0;
+    border-radius: var(--radius-control);
+    background: var(--blueline);
+    color: var(--blueline-ink);
+    font-weight: 700;
+    cursor: pointer;
+  }
+
+  .count {
+    display: none;
+  }
+
+  .canvasSection {
+    display: block;
+  }
+
+  .toolbarCanvas {
+    display: none;
+  }
+
+  .mobileBar[hidden] {
+    display: none;
   }
 
   .mobileBar {
@@ -276,6 +366,9 @@
 
   .mobileEdit {
     display: inline-grid;
+    border: 0;
+    font: inherit;
+    cursor: pointer;
     place-items: center;
     width: 100%;
     max-width: 24rem;

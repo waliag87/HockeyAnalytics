@@ -69,6 +69,9 @@ describe('ChartFrame saving', () => {
     expect(savedCharts('sam')).toMatchObject([
       { kind: 'card', title: 'Connor McDavid card', query: 'player=8478402' },
     ]);
+    expect(screen.getByRole('button', { name: 'Saved' })).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Dismiss' }));
+    expect(screen.queryByRole('link', { name: 'View My charts' })).not.toBeInTheDocument();
   });
 
   it('explains a failed save', async () => {
@@ -150,6 +153,7 @@ describe('ChartFrame', () => {
     renderFrame();
     await user.click(screen.getByRole('button', { name: 'Copy link' }));
     expect(screen.getByRole('status')).toHaveTextContent('Link copied');
+    expect(screen.getByRole('button', { name: 'Copied' })).toBeInTheDocument();
     await expect(navigator.clipboard.readText()).resolves.toBe(window.location.href);
   });
 

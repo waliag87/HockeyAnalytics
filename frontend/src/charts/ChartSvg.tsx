@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react';
 import type { SourceAttribution } from '../api/types';
 import type { ChartTheme } from '../theme/chartTheme';
-import { FOOTER_HEIGHT, type HeaderLayout } from './header';
+import type { HeaderLayout } from './header';
 
 interface Props {
   id: string;
@@ -32,9 +32,12 @@ export function ChartSvg({
   theme,
   children,
 }: Props) {
-  const { padding } = header;
-  const titleTop = padding + 14;
-  const subtitleTop = titleTop + header.titleLines.length * header.titleSize * 1.02 + 8;
+  const { padding, footer } = header;
+  const compact = footer < 40;
+  const titleTop = padding + (compact ? 10 : 14);
+  const subtitleTop =
+    titleTop + header.titleLines.length * header.titleSize * 1.02 + (compact ? 4 : 8);
+  const baseline = height - footer * 0.375;
   const credit = `Data: ${sources.map((s) => s.name).join(', ') || 'public sources'}`;
   return (
     <svg
@@ -57,7 +60,14 @@ export function ChartSvg({
       <desc id={`${id}-desc`}>{summary}</desc>
       <rect width={width} height={height} fill={theme.surface} />
       {/* The goal line: the one decorative flourish, marking the title. */}
-      <rect x={padding} y={padding - 6} width={36} height={4} rx={2} fill={theme.rule} />
+      <rect
+        x={padding}
+        y={padding - (compact ? 8 : 6)}
+        width={compact ? 28 : 36}
+        height={compact ? 3 : 4}
+        rx={2}
+        fill={theme.rule}
+      />
       <text
         fill={theme.ink}
         fontFamily={theme.fontDisplay}
@@ -85,18 +95,18 @@ export function ChartSvg({
       <line
         x1={padding}
         x2={width - padding}
-        y1={height - FOOTER_HEIGHT + 8}
-        y2={height - FOOTER_HEIGHT + 8}
+        y1={height - footer + 8}
+        y2={height - footer + 8}
         stroke={theme.grid}
       />
-      <text x={padding} y={height - 18} fill={theme.ink2} fontSize={13}>
+      <text x={padding} y={baseline} fill={theme.ink2} fontSize={header.creditSize}>
         {credit}
       </text>
       <text
         x={width - padding}
-        y={height - 17}
+        y={baseline + 1}
         fill={theme.ink}
-        fontSize={17}
+        fontSize={header.markSize}
         fontFamily={theme.fontDisplay}
         fontWeight={800}
         textAnchor="end"

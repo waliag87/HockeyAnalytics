@@ -16,12 +16,11 @@
 }
 
 .head h1 {
-  font-size: var(--t-3xl);
+  font-size: var(--t-2xl);
 }
 
 .head p {
   color: var(--ink-2);
-  font-size: var(--t-lg);
 }
 
 .controls {
@@ -37,7 +36,11 @@
 }
 
 .panelTitle {
-  font-size: var(--t-xl);
+  color: var(--ink-2);
+  font-family: var(--font-body);
+  font-size: var(--t-xs);
+  font-weight: 700;
+  letter-spacing: 0.02em;
 }
 
 .controlStack {
@@ -149,8 +152,8 @@
     grid-template-columns: minmax(0, 1fr);
     grid-template-areas:
       'head'
-      'controls'
-      'output';
+      'output'
+      'controls';
   }
 
   .controls {

@@ -79,6 +79,13 @@ textarea {
   border-radius: 2px;
 }
 
+/* The footer stays at the bottom of short pages. */
+#root {
+  display: flex;
+  flex-direction: column;
+  min-height: 100dvh;
+}
+
 ::selection {
   background: var(--blueline-wash);
 }

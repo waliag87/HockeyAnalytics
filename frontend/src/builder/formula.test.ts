@@ -1,5 +1,5 @@
 import { catalog } from '../test/fixtures';
-import { median, parseFormula, percentileOf, resolveMetric } from './formula';
+import { median, parseFormula, partnerOf, percentileOf, resolveMetric } from './formula';
 
 const defs = catalog.metrics.skater;
 
@@ -61,4 +61,13 @@ describe('percentileOf', () => {
     expect(median([1, 2, 3, 4])).toBe(2.5);
     expect(median([])).toBeNull();
   });
+});
+
+it('pairs a "for" metric with its "against" partner when the catalog has one', () => {
+  const ids = ['xgf_per60', 'xga_per60', 'goals_per60', 'ixg_per60', 'pdo'];
+  const some = ids.map((id) => ({ ...defs[0]!, id }));
+  expect(partnerOf('xgf_per60', some)).toBe('xga_per60');
+  expect(partnerOf('goals_per60', some)).toBe('ixg_per60');
+  expect(partnerOf('pdo', some)).toBeNull();
+  expect(partnerOf('cf_pct', some)).toBeNull();
 });

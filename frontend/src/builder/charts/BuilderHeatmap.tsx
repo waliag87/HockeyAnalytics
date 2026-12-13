@@ -1,8 +1,8 @@
 import { useMemo } from 'react';
 import { ChartSvg } from '../../charts/ChartSvg';
-import { FOOTER_HEIGHT, headerLayout } from '../../charts/header';
+import { headerLayout, wantsCompactHeader } from '../../charts/header';
 import { Interactive, type Mark } from '../../charts/Interactive';
-import { textWidth, truncate, wrapLines } from '../../charts/text';
+import { textWidth, truncate } from '../../charts/text';
 import { percentileScale, readableInk } from '../../lib/color';
 import { formatPercentile, formatValue } from '../../lib/format';
 import { lightChartTheme } from '../../theme/chartTheme';
@@ -10,6 +10,7 @@ import type { Entry } from '../data';
 import type { ResolvedMetric } from '../formula';
 import type { Scale } from '../spec';
 import { valueWithRank, type ChartBase } from './common';
+import { gridGeometry } from './layout';
 import { heatmapSummary } from './model';
 
 interface Props extends ChartBase {
@@ -23,47 +24,14 @@ const DARK_INK = lightChartTheme.ink;
 const LIGHT_INK = '#ffffff';
 
 export function BuilderHeatmap(props: Props) {
-  const { id, title, subtitles, sources, width, theme, highlight, onToggle, rows, slots, scale } =
-    props;
-  const narrow = width < 560;
-  const header = headerLayout(width, title, subtitles);
+  const { id, title, subtitles, sources, width, theme, highlight, onToggle, rows, scale } = props;
+  const header = headerLayout(width, title, subtitles, {
+    compact: wantsCompactHeader(width, props.height),
+  });
   const pad = header.padding;
-  const showDetail = rows.some((r) => r.position !== null) && !narrow;
-  const nameWidth = Math.min(
-    narrow ? 112 : 240,
-    Math.max(
-      90,
-      ...rows.map((r) => textWidth(showDetail ? `${r.name} ${r.team}` : r.name, 14) + 14),
-    ),
-  );
-  const gridLeft = pad + nameWidth;
-  const gridRight = width - pad;
-  const cellW = (gridRight - gridLeft) / Math.max(1, slots.length);
-  const cellH = narrow ? 30 : 34;
-  const fitCell = (gridTopAt: number) =>
-    props.height
-      ? Math.round(
-          Math.min(
-            cellH,
-            Math.max(
-              20,
-              (props.height - gridTopAt - 18 - FOOTER_HEIGHT) / Math.max(rows.length, 1),
-            ),
-          ),
-        )
-      : cellH;
-  const columnFont = narrow ? 11 : 12;
-
-  const columnLines = useMemo(
-    () => slots.map((s) => wrapLines(s.def.short_label, cellW - 6, columnFont).slice(0, 3)),
-    [slots, cellW, columnFont],
-  );
-  const columnHeight = Math.max(1, ...columnLines.map((l) => l.length)) * (columnFont + 3);
-  const legendTop = header.height + 6;
-  const gridTop = legendTop + 34 + columnHeight + 8;
-  const rowH = fitCell(gridTop);
-  const gridBottom = gridTop + rows.length * rowH;
-  const height = gridBottom + 18 + FOOTER_HEIGHT;
+  const geo = gridGeometry(width, props.height, header, rows, props.slots);
+  const { narrow, columns: slots, hiddenColumns, showDetail, nameWidth, gridLeft, cellW } = geo;
+  const { columnFont, columnLines, legendTop, gridTop, rowH, gridBottom, height } = geo;
   const colour = useMemo(() => percentileScale(theme.diverging), [theme.diverging]);
   const cellText = (e: Entry, s: ResolvedMetric) =>
     scale === 'percentile'
@@ -106,7 +74,7 @@ export function BuilderHeatmap(props: Props) {
           height={height}
           header={header}
           title={title}
-          summary={heatmapSummary(rows, slots)}
+          summary={heatmapSummary(rows, props.slots)}
           sources={sources}
           theme={theme}
         >
@@ -159,11 +127,15 @@ export function BuilderHeatmap(props: Props) {
                   <text
                     x={pad}
                     y={y0 + rowH / 2 + 5}
-                    fontSize={narrow ? 13 : 14}
+                    fontSize={rowH < 22 ? 13 : 14}
                     fontWeight={on ? 700 : 400}
                     fill={theme.ink}
                   >
-                    {truncate(narrow ? e.label : e.name, nameWidth - (showDetail ? 50 : 10), 14)}
+                    {truncate(
+                      narrow ? e.label : e.name,
+                      nameWidth - (showDetail ? textWidth(` ${e.team}`, 12) + 10 : 10),
+                      rowH < 22 ? 13 : 14,
+                    )}
                     {showDetail && (
                       <tspan fill={theme.ink2} fontSize={12} fontWeight={400}>{` ${e.team}`}</tspan>
                     )}
@@ -185,7 +157,7 @@ export function BuilderHeatmap(props: Props) {
                         <text
                           x={gridLeft + c * cellW + cellW / 2}
                           y={y0 + rowH / 2 + 4.5}
-                          fontSize={narrow ? 11 : 13}
+                          fontSize={narrow || rowH < 22 ? 12 : 13}
                           fontWeight={600}
                           fill={p == null ? theme.ink2 : readableInk(fill, DARK_INK, LIGHT_INK)}
                           textAnchor="middle"
@@ -198,6 +170,11 @@ export function BuilderHeatmap(props: Props) {
                 </g>
               );
             })}
+            {hiddenColumns > 0 && (
+              <text x={pad} y={gridBottom + 18} fontSize={12} fill={theme.ink2}>
+                {`${hiddenColumns} more ${hiddenColumns === 1 ? 'column' : 'columns'} in the Data tab, or download the full layout.`}
+              </text>
+            )}
             {active?.box && (
               <rect
                 data-export="exclude"

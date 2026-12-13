@@ -1,4 +1,4 @@
-import { useId, useMemo, useState, type ReactNode } from 'react';
+import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Link, useLocation } from 'react-router';
 import type { Catalog, Entity } from '../../api/types';
 import { ChartFrame } from '../../components/chart/ChartFrame';
@@ -10,12 +10,15 @@ import { EmptyState, ErrorState, Loading } from '../../components/status/Status'
 import { useDocumentTitle } from '../../hooks/useDocumentTitle';
 import { metricsFor } from '../../lib/chartState';
 import { chartTheme } from '../../theme/chartTheme';
+import { useTheme } from '../../theme/useTheme';
 import { BuilderBar } from '../../builder/charts/BuilderBar';
 import { BuilderDistribution } from '../../builder/charts/BuilderDistribution';
 import { BuilderHeatmap } from '../../builder/charts/BuilderHeatmap';
 import { BuilderScatter } from '../../builder/charts/BuilderScatter';
 import { BuilderTrend } from '../../builder/charts/BuilderTrend';
+import { barCapacity, gridCapacity } from '../../builder/charts/layout';
 import { barRows, heatmapRows, swarmGroups, trendData } from '../../builder/charts/model';
+import { headerLayout, wantsCompactHeader } from '../../charts/header';
 import { focusPaint } from '../../builder/charts/common';
 import { ChartIcon } from '../../builder/ChartIcon';
 import { MetricField } from '../../builder/controls/MetricField';
@@ -45,11 +48,11 @@ import { BuilderTable } from './BuilderTable';
 import styles from './Builder.module.css';
 
 const CHART_NAMES: Record<BuilderChart, { name: string; hint: string }> = {
-  scatter: { name: 'Scatter', hint: 'Two metrics against each other' },
-  bar: { name: 'Ranked bars', hint: 'The top or bottom in one metric' },
-  distribution: { name: 'Beeswarm', hint: 'Where everyone sits in one metric' },
-  trend: { name: 'Trend', hint: 'One metric across seasons' },
-  heatmap: { name: 'Grid', hint: 'Percentiles across many metrics' },
+  scatter: { name: 'Scatter', hint: 'Scatter plot: two metrics against each other' },
+  bar: { name: 'Bars', hint: 'Ranked bars: the top or bottom in one metric' },
+  distribution: { name: 'Swarm', hint: 'Beeswarm: where everyone sits in one metric' },
+  trend: { name: 'Trend', hint: 'Trend: one metric across seasons' },
+  heatmap: { name: 'Grid', hint: 'Percentile grid: many metrics at a glance' },
 };
 
 function Section({ title, children }: { title: string; children: ReactNode }) {
@@ -161,6 +164,30 @@ function useNames(catalog: Catalog, frames: readonly Frame[]) {
 
 function BuilderBody({ catalog }: { catalog: Catalog }) {
   const [spec, update] = useUrlState(catalog, readBuilder, writeBuilder);
+  const [sheetOpen, setSheetOpen] = useState(false);
+  const editRef = useRef<HTMLButtonElement>(null);
+  const doneRef = useRef<HTMLButtonElement>(null);
+  // Set when the person opens or closes the sheet, so focus follows them once the
+  // sheet (or the button behind it) has rendered; never on first load.
+  const sheetToggled = useRef(false);
+  useEffect(() => {
+    if (!sheetToggled.current) return;
+    sheetToggled.current = false;
+    (sheetOpen ? doneRef : editRef).current?.focus();
+  }, [sheetOpen]);
+  const toggleSheet = (open: boolean) => {
+    sheetToggled.current = true;
+    setSheetOpen(open);
+  };
+  // Escape closes the settings sheet and returns focus to the button that opened it.
+  useEffect(() => {
+    if (!sheetOpen) return;
+    const onKey = (event: globalThis.KeyboardEvent) => {
+      if (event.key === 'Escape') toggleSheet(false);
+    };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, [sheetOpen]);
   const defs = metricsFor(catalog, spec.entity);
   const slots = useMemo(() => slotsOf(spec, defs), [spec, defs]);
   const single = useFrame(spec, catalog, slots);
@@ -171,7 +198,8 @@ function BuilderBody({ catalog }: { catalog: Catalog }) {
     [isTrend, trend.frames, single.frame],
   );
   const names = useNames(catalog, frames);
-  const theme = chartTheme(spec.background);
+  const site = useTheme();
+  const theme = chartTheme(spec.background === 'auto' ? site.mode : spec.background);
   const paint = focusPaint(spec.picks, theme);
   const highlight = new Set(spec.picks);
   const artboard = ARTBOARDS[spec.artboard];
@@ -196,8 +224,38 @@ function BuilderBody({ catalog }: { catalog: Catalog }) {
         : spec.metric,
   );
 
+  // Size and background sit by the download button on wide screens, where they decide
+  // what downloads, and in the settings sheet on small ones.
+  const canvasControls = (where: 'toolbar' | 'rail') => (
+    <>
+      <SelectField<Artboard>
+        label="Size"
+        value={spec.artboard}
+        onChange={(artboard) => update({ artboard })}
+        options={(Object.keys(ARTBOARDS) as Artboard[]).map((a) => ({
+          value: a,
+          label: ARTBOARDS[a].label,
+        }))}
+        compact={where === 'toolbar'}
+      />
+      <SelectField<Background>
+        label="Background"
+        value={spec.background}
+        onChange={(background) => update({ background })}
+        options={[
+          { value: 'auto', label: 'Match site' },
+          { value: 'light', label: 'Light' },
+          { value: 'dark', label: 'Dark' },
+        ]}
+        compact={where === 'toolbar'}
+      />
+    </>
+  );
+
   // ---- Output -------------------------------------------------------------
   let output: ReactNode;
+  // Set when a fixed artboard holds fewer rows than were asked for.
+  let capacityNote: string | null = null;
   const query = isTrend ? trend : single;
   const frame = single.frame;
   if (query.error) {
@@ -208,6 +266,22 @@ function BuilderBody({ catalog }: { catalog: Catalog }) {
     output = (
       <EmptyState title="Nothing matches these settings">
         <p>Lower the minimum ice time, or choose more positions or teams.</p>
+        <p className={styles.emptyActions}>
+          {spec.minToi !== null && (
+            <button type="button" className={styles.quiet} onClick={() => update({ minToi: null })}>
+              Use the suggested minimum
+            </button>
+          )}
+          {(spec.position !== 'all' || spec.teams.length > 0) && (
+            <button
+              type="button"
+              className={styles.quiet}
+              onClick={() => update({ position: 'all', teams: [] })}
+            >
+              Show every position and team
+            </button>
+          )}
+        </p>
       </EmptyState>
     );
   } else {
@@ -230,6 +304,39 @@ function BuilderBody({ catalog }: { catalog: Catalog }) {
       seasonLine(catalog, spec, seasons),
     ];
     const sources = frames.at(-1)?.sources ?? [];
+    // Row charts fit their rows to a fixed artboard rather than outgrowing it.
+    const fixedHeader =
+      artboard.width && artboard.height
+        ? headerLayout(artboard.width, title, subtitles, {
+            compact: wantsCompactHeader(artboard.width, artboard.height),
+          })
+        : null;
+    let bars =
+      spec.chart === 'bar' && frame
+        ? barRows(frame.entries, main, spec.scale, spec.order, spec.count, highlight)
+        : [];
+    if (spec.chart === 'bar' && frame && fixedHeader && artboard.height) {
+      let count = spec.count;
+      const jumps = (rows: typeof bars) =>
+        rows.filter((r, i) => i > 0 && Math.abs(r.rank - (rows[i - 1]?.rank ?? 0)) > 1).length;
+      while (count > 3 && bars.length > barCapacity(artboard.height, fixedHeader, jumps(bars))) {
+        count -= 1;
+        bars = barRows(frame.entries, main, spec.scale, spec.order, count, highlight);
+      }
+      if (count < spec.count)
+        capacityNote = `${artboard.label} fits ${count} bars. Choose Article to show all ${spec.count}.`;
+    }
+    let gridRows =
+      spec.chart === 'heatmap' && frame
+        ? heatmapRows(frame.entries, slots, spec.picks, spec.count)
+        : [];
+    if (spec.chart === 'heatmap' && fixedHeader && artboard.width && artboard.height) {
+      const fits = gridCapacity(artboard.width, artboard.height, fixedHeader, gridRows, slots);
+      if (gridRows.length > fits) {
+        capacityNote = `${artboard.label} fits ${fits} rows. Choose Article to show all ${gridRows.length}.`;
+        gridRows = gridRows.slice(0, fits);
+      }
+    }
     const base = {
       id: 'builder-chart',
       title,
@@ -238,10 +345,15 @@ function BuilderBody({ catalog }: { catalog: Catalog }) {
       theme,
       highlight,
       paint,
-      height: artboard.height ?? undefined,
       onToggle: togglePick,
     };
     const render = (width: number): ReactNode => {
+      // A preview fitted to a narrow screen grows to its content; the export keeps
+      // the artboard's exact height.
+      const sized = {
+        ...base,
+        height: width === artboard.width ? (artboard.height ?? undefined) : undefined,
+      };
       switch (spec.chart) {
         case 'scatter': {
           const x = chartSlot(spec.x);
@@ -249,7 +361,7 @@ function BuilderBody({ catalog }: { catalog: Catalog }) {
           if (!frame || !x || !y) return null;
           return (
             <BuilderScatter
-              {...base}
+              {...sized}
               width={width}
               entries={frame.entries}
               x={x}
@@ -266,9 +378,9 @@ function BuilderBody({ catalog }: { catalog: Catalog }) {
         case 'bar':
           return frame ? (
             <BuilderBar
-              {...base}
+              {...sized}
               width={width}
-              rows={barRows(frame.entries, main, spec.scale, spec.order, spec.count, highlight)}
+              rows={bars}
               slot={main}
               scale={spec.scale}
               median={frame.medians[main.id] ?? null}
@@ -277,7 +389,7 @@ function BuilderBody({ catalog }: { catalog: Catalog }) {
         case 'distribution':
           return frame ? (
             <BuilderDistribution
-              {...base}
+              {...sized}
               width={width}
               groups={swarmGroups(
                 frame.entries,
@@ -289,7 +401,7 @@ function BuilderBody({ catalog }: { catalog: Catalog }) {
         case 'trend':
           return trendSeries ? (
             <BuilderTrend
-              {...base}
+              {...sized}
               width={width}
               data={trendSeries}
               slot={main}
@@ -299,9 +411,9 @@ function BuilderBody({ catalog }: { catalog: Catalog }) {
         case 'heatmap':
           return frame ? (
             <BuilderHeatmap
-              {...base}
+              {...sized}
               width={width}
-              rows={heatmapRows(frame.entries, slots, spec.picks, spec.count)}
+              rows={gridRows}
               slots={slots}
               scale={spec.scale}
             />
@@ -312,8 +424,11 @@ function BuilderBody({ catalog }: { catalog: Catalog }) {
       <ChartFrame
         kind="builder"
         title={title}
+        tools={<div className={styles.toolbarCanvas}>{canvasControls('toolbar')}</div>}
         busy={query.isFetching}
         layoutWidth={artboard.width ?? undefined}
+        layoutHeight={artboard.height ?? undefined}
+        caption={artboard.width ? `${artboard.label}. ${artboard.note}` : undefined}
         exportWidth={artboard.width ? artboard.width * 2 : undefined}
         table={
           <BuilderTable
@@ -334,7 +449,8 @@ function BuilderBody({ catalog }: { catalog: Catalog }) {
   // ---- Settings -----------------------------------------------------------
   const isTeams = spec.entity === 'teams';
   const defaults = defaultsFor(spec.entity);
-  const focusLabel = spec.chart === 'trend' ? 'Lines' : spec.chart === 'heatmap' ? 'Rows' : 'Focus';
+  const focusLabel =
+    spec.chart === 'trend' ? 'Lines' : spec.chart === 'heatmap' ? 'Rows' : 'Highlight';
   const focusHint =
     spec.chart === 'trend'
       ? `Up to ${MAX_TREND_LINES} lines. With none, the latest season's top three are shown.`
@@ -365,45 +481,6 @@ function BuilderBody({ catalog }: { catalog: Catalog }) {
             >
               Swap X and Y
             </button>
-            <MetricField
-              label="Size"
-              optional
-              defs={defs}
-              value={spec.size ?? ''}
-              onChange={(size) => update({ size: size || null })}
-              hint="Optional. Bigger points mean more."
-            />
-            <SelectField
-              label="Colour"
-              value={spec.colorBy}
-              onChange={(colorBy) =>
-                update({
-                  colorBy,
-                  color: colorBy === 'metric' ? (spec.color ?? defaults.metric) : null,
-                })
-              }
-              options={[
-                { value: 'none', label: 'Focus only' },
-                ...(isTeams ? [] : [{ value: 'position' as const, label: 'Position' }]),
-                { value: 'metric', label: 'A metric (by percentile)' },
-              ]}
-            />
-            {spec.colorBy === 'metric' && (
-              <MetricField
-                label="Colour metric"
-                defs={defs}
-                value={spec.color ?? defaults.metric}
-                onChange={(color) => update({ color })}
-              />
-            )}
-            <label className={styles.check}>
-              <input
-                type="checkbox"
-                checked={spec.fit}
-                onChange={(e) => update({ fit: e.target.checked })}
-              />
-              <span>Line of best fit</span>
-            </label>
           </>
         );
       case 'heatmap':
@@ -432,6 +509,7 @@ function BuilderBody({ catalog }: { catalog: Catalog }) {
               options={COUNTS.map((n) => ({ value: String(n), label: `Top ${n}` }))}
               hint="Used when no rows are picked below."
             />
+            {capacityNote && <p className={styles.fieldHint}>{capacityNote}</p>}
           </>
         );
       default:
@@ -473,10 +551,59 @@ function BuilderBody({ catalog }: { catalog: Catalog }) {
                 />
               </div>
             )}
+            {spec.chart === 'bar' && capacityNote && (
+              <p className={styles.fieldHint}>{capacityNote}</p>
+            )}
           </>
         );
     }
   })();
+
+  // Scatter extras: size, colour and the fit line.
+  const encodings =
+    spec.chart === 'scatter' ? (
+      <>
+        <MetricField
+          label="Size"
+          optional
+          defs={defs}
+          value={spec.size ?? ''}
+          onChange={(size) => update({ size: size || null })}
+          hint="Optional. Bigger points mean more."
+        />
+        <SelectField
+          label="Colour"
+          value={spec.colorBy}
+          onChange={(colorBy) =>
+            update({
+              colorBy,
+              color: colorBy === 'metric' ? (spec.color ?? defaults.metric) : null,
+            })
+          }
+          options={[
+            { value: 'none', label: 'Focus only' },
+            ...(isTeams ? [] : [{ value: 'position' as const, label: 'Position' }]),
+            { value: 'metric', label: 'A metric (by percentile)' },
+          ]}
+        />
+        {spec.colorBy === 'metric' && (
+          <MetricField
+            label="Colour metric"
+            defs={defs}
+            value={spec.color ?? defaults.metric}
+            onChange={(color) => update({ color })}
+          />
+        )}
+        <label className={styles.check}>
+          <input
+            type="checkbox"
+            checked={spec.fit}
+            onChange={(e) => update({ fit: e.target.checked })}
+          />
+          <span>Line of best fit</span>
+        </label>
+      </>
+    ) : null;
 
   const teamOptions = catalog.teams.map((t) => ({ value: t.code, label: t.name }));
   const settings = (
@@ -500,13 +627,20 @@ function BuilderBody({ catalog }: { catalog: Catalog }) {
       </Section>
       <Section
         title={
-          spec.chart === 'scatter' ? 'Encode' : spec.chart === 'heatmap' ? 'Columns' : 'Metric'
+          spec.chart === 'scatter'
+            ? 'Axes'
+            : spec.chart === 'heatmap'
+              ? 'What to show'
+              : spec.chart === 'bar'
+                ? 'What to rank'
+                : 'What to show'
         }
       >
         {encode}
       </Section>
+      {encodings && <Section title="Size and colour">{encodings}</Section>}
       {!isTeams && (
-        <Section title="Filters">
+        <Section title="Filter">
           <SelectField
             label="Positions"
             value={spec.position}
@@ -577,29 +711,12 @@ function BuilderBody({ catalog }: { catalog: Catalog }) {
           </button>
         )}
       </Section>
-      <Section title="Canvas">
-        <div className={styles.pair}>
-          <SelectField<Artboard>
-            label="Size"
-            value={spec.artboard}
-            onChange={(artboard) => update({ artboard })}
-            options={(Object.keys(ARTBOARDS) as Artboard[]).map((a) => ({
-              value: a,
-              label: ARTBOARDS[a].label,
-            }))}
-          />
-          <SelectField<Background>
-            label="Background"
-            value={spec.background}
-            onChange={(background) => update({ background })}
-            options={[
-              { value: 'light', label: 'Light' },
-              { value: 'dark', label: 'Dark' },
-            ]}
-          />
-        </div>
-        <p className={styles.fieldHint}>{ARTBOARDS[spec.artboard].note}</p>
-      </Section>
+      <div className={styles.canvasSection}>
+        <Section title="Canvas">
+          <div className={styles.pair}>{canvasControls('rail')}</div>
+          <p className={styles.fieldHint}>{ARTBOARDS[spec.artboard].note}</p>
+        </Section>
+      </div>
       <Section title="Text">
         <DraftField
           key={`title-${spec.title ?? ''}`}
@@ -621,27 +738,50 @@ function BuilderBody({ catalog }: { catalog: Catalog }) {
     </>
   );
 
+  // The chart comes first in reading and tab order; the grid places the settings on
+  // the left on wide screens. On small screens the settings open as a sheet over the
+  // lower part of the screen, leaving the chart in view.
   return (
     <div className={styles.builder}>
       <h1 className="visually-hidden">Chart builder: {title}</h1>
-      <aside id="builder-settings" className={styles.rail} aria-label="Chart settings">
-        <p className={styles.railHead}>
+      <section className={styles.main} aria-label="Chart">
+        {output}
+      </section>
+      <aside
+        id="builder-settings"
+        className={styles.rail}
+        aria-label="Chart settings"
+        data-open={sheetOpen ? '' : undefined}
+      >
+        <div className={styles.railHead}>
           <Link to="/make" className={styles.back}>
             Templates
           </Link>
           <span className={styles.count}>
             {CHART_NAMES[spec.chart].name} of {entityNoun(spec)}
           </span>
-        </p>
+          <button
+            ref={doneRef}
+            type="button"
+            className={styles.sheetDone}
+            onClick={() => toggleSheet(false)}
+          >
+            Done
+          </button>
+        </div>
         {settings}
       </aside>
-      <section className={styles.main} aria-label="Chart">
-        {output}
-      </section>
-      <div className={styles.mobileBar}>
-        <a href="#builder-settings" className={styles.mobileEdit}>
+      <div className={styles.mobileBar} hidden={sheetOpen}>
+        <button
+          ref={editRef}
+          type="button"
+          className={styles.mobileEdit}
+          aria-expanded={sheetOpen}
+          aria-controls="builder-settings"
+          onClick={() => toggleSheet(true)}
+        >
           Edit chart
-        </a>
+        </button>
       </div>
     </div>
   );

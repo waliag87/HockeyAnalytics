@@ -2,15 +2,22 @@ import { scaleLinear, scalePoint } from 'd3-scale';
 import { useMemo } from 'react';
 import { ChartSvg } from '../../charts/ChartSvg';
 import { isReversed } from '../../charts/describe';
-import { FOOTER_HEIGHT, headerLayout } from '../../charts/header';
+import { headerLayout, wantsCompactHeader } from '../../charts/header';
 import { Interactive, type Mark } from '../../charts/Interactive';
+import { textSafe } from '../../lib/color';
 import { Marker } from '../../charts/markers';
 import { SHAPES } from '../../charts/shapes';
 import { textWidth, truncate } from '../../charts/text';
 import { formatValue, ordinal } from '../../lib/format';
 import type { ResolvedMetric } from '../formula';
 import type { Scale } from '../spec';
-import { formatPlotted, padded, percentileDef, tickDef, type ChartBase } from './common';
+import {
+  formatPlotted,
+  formatTick,
+  paddedNonNegative,
+  percentileDef,
+  type ChartBase,
+} from './common';
 import { spreadEnds, trendSummary, type TrendData, type TrendLine } from './model';
 
 interface Props extends ChartBase {
@@ -22,7 +29,9 @@ interface Props extends ChartBase {
 export function BuilderTrend(props: Props) {
   const { id, title, subtitles, sources, width, theme, data, slot, scale } = props;
   const narrow = width < 560;
-  const header = headerLayout(width, title, subtitles);
+  const header = headerLayout(width, title, subtitles, {
+    compact: wantsCompactHeader(width, props.height),
+  });
   const pad = header.padding;
   const def = scale === 'percentile' ? percentileDef(slot.def) : slot.def;
   const endName = (l: TrendLine) => (narrow ? l.label : l.name);
@@ -30,7 +39,7 @@ export function BuilderTrend(props: Props) {
     narrow ? 96 : 190,
     Math.max(
       64,
-      ...data.lines.map((l) => textWidth(endName(l), 13) + 22),
+      ...data.lines.map((l) => textWidth(endName(l), 13) + 34),
       textWidth('Median', 12) + 22,
     ),
   );
@@ -38,10 +47,10 @@ export function BuilderTrend(props: Props) {
   const plotLeft = pad + (narrow ? 40 : 54);
   const plotRight = width - pad - labelRoom;
   const plotHeight = props.height
-    ? Math.max(160, props.height - plotTop - 40 - FOOTER_HEIGHT)
+    ? Math.max(160, props.height - plotTop - 40 - header.footer)
     : Math.round(Math.max(260, Math.min(460, width * (narrow ? 0.8 : 0.42))));
   const plotBottom = plotTop + plotHeight;
-  const height = plotBottom + 40 + FOOTER_HEIGHT;
+  const height = plotBottom + 40 + header.footer;
 
   const x = useMemo(
     () =>
@@ -55,7 +64,7 @@ export function BuilderTrend(props: Props) {
     const values = [...data.lines.flatMap((l) => l.values), ...data.median].filter(
       (v): v is number => v !== null,
     );
-    const [lo, hi] = scale === 'percentile' ? [0, 100] : padded(values, 0.1);
+    const [lo, hi] = scale === 'percentile' ? [0, 100] : paddedNonNegative(values, 0.1);
     return scaleLinear()
       .domain(scale === 'value' && isReversed(def) ? [hi, lo] : [lo, hi])
       .range([plotBottom, plotTop])
@@ -141,7 +150,12 @@ export function BuilderTrend(props: Props) {
   );
 
   const yTicks = y.ticks(narrow ? 5 : 6);
-  const every = Math.max(1, Math.ceil((data.seasons.length * 64) / (plotRight - plotLeft)));
+  // Full season labels when there is room, "25–26" when not, thinned from the latest
+  // season backwards so the newest is always labelled.
+  const perSeason = (plotRight - plotLeft) / Math.max(1, data.seasons.length);
+  const short = perSeason < 64;
+  const every = short ? Math.max(1, Math.ceil(40 / perSeason)) : 1;
+  const seasonText = (label: string) => (short ? label.replace(/^\d{2}/, '') : label);
 
   return (
     <Interactive title={title} marks={marks} width={width} height={height} noun="points">
@@ -167,7 +181,7 @@ export function BuilderTrend(props: Props) {
                   fill={theme.ink2}
                   textAnchor="end"
                 >
-                  {formatValue(t, tickDef(def))}
+                  {formatTick(t, yTicks, def)}
                 </text>
               </g>
             ))}
@@ -179,7 +193,7 @@ export function BuilderTrend(props: Props) {
               stroke={theme.axis}
             />
             {data.seasons.map((s, i) =>
-              i % every === 0 || i === data.seasons.length - 1 ? (
+              (data.seasons.length - 1 - i) % every === 0 ? (
                 <text
                   key={s.id}
                   x={x(s.id) ?? 0}
@@ -188,7 +202,7 @@ export function BuilderTrend(props: Props) {
                   fill={theme.ink2}
                   textAnchor="middle"
                 >
-                  {s.label}
+                  {seasonText(s.label)}
                 </text>
               ) : null,
             )}
@@ -240,14 +254,28 @@ export function BuilderTrend(props: Props) {
                     y2={e.labelY - 4}
                     stroke={theme.grid}
                   />
+                  {e.slot >= 0 && (
+                    <Marker
+                      shape={SHAPES[e.slot] ?? 'circle'}
+                      x={plotRight + 17}
+                      y={e.labelY - 4.5}
+                      size={9}
+                      fill={theme.series[e.slot] ?? theme.point}
+                      ring="none"
+                    />
+                  )}
                   <text
-                    x={plotRight + 12}
+                    x={plotRight + (e.slot < 0 ? 12 : 25)}
                     y={e.labelY}
                     fontSize={e.slot < 0 ? 12 : 13}
                     fontWeight={e.slot < 0 ? 400 : 700}
-                    fill={e.slot < 0 ? theme.ink2 : theme.ink}
+                    fill={
+                      e.slot < 0
+                        ? theme.ink2
+                        : textSafe(theme.series[e.slot] ?? theme.ink, theme.surface, theme.ink)
+                    }
                   >
-                    {truncate(e.text, labelRoom - 14, e.slot < 0 ? 12 : 13)}
+                    {truncate(e.text, labelRoom - (e.slot < 0 ? 14 : 27), e.slot < 0 ? 12 : 13)}
                   </text>
                 </g>
               ),

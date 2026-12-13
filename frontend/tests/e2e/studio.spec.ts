@@ -1,6 +1,23 @@
 import { readFile } from 'node:fs/promises';
-import { expect, test } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
 import { settled } from './fixtures';
+
+/** On phones the chart editor is a bottom sheet behind an "Edit chart" button. */
+async function openEditor(page: Page) {
+  const edit = page.getByRole('button', { name: 'Edit chart' });
+  if (await edit.isVisible()) {
+    await edit.click();
+    await expect(page.getByRole('button', { name: 'Done' })).toBeFocused();
+  }
+}
+
+async function closeEditor(page: Page) {
+  const done = page.getByRole('button', { name: 'Done' });
+  if (await done.isVisible()) {
+    await page.keyboard.press('Escape');
+    await expect(page.getByRole('button', { name: 'Edit chart' })).toBeFocused();
+  }
+}
 
 test('the home page plots every team from live data', async ({ page }) => {
   await page.goto('/');
@@ -23,14 +40,16 @@ test('start from a template and change anything', async ({ page }) => {
   await page.getByRole('link', { name: /Who controls play/ }).click();
   await settled(page);
   await expect(page).toHaveURL(/\/make\?chart=scatter&entity=teams/);
-  await expect(page.getByRole('img', { name: 'xGF/60 vs xGA/60' })).toHaveAccessibleDescription(
-    /^32 points\./,
-  );
-  await page.locator('label', { hasText: 'Ranked bars' }).click();
+  await expect(
+    page.getByRole('img', { name: 'Expected goals for vs against per 60' }),
+  ).toHaveAccessibleDescription(/^32 points\./);
+  await openEditor(page);
+  await page.locator('label', { hasText: 'Bars' }).click();
   await expect(page).toHaveURL(/chart=bar/);
   await expect(page.getByRole('img', { name: /leaders$/ })).toBeVisible();
   await page.getByRole('combobox', { name: 'Metric' }).selectOption('gsax');
   await expect(page.getByRole('img', { name: /saved above expected leaders/i })).toBeVisible();
+  await closeEditor(page);
   await page.getByRole('tab', { name: 'Data' }).click();
   await expect(page.getByRole('table').getByRole('row')).toHaveCount(33);
 });
@@ -38,6 +57,7 @@ test('start from a template and change anything', async ({ page }) => {
 test('plot a formula metric across skaters', async ({ page }) => {
   await page.goto('/make?chart=distribution&entity=skaters&metric=points_per60');
   await settled(page);
+  await openEditor(page);
   await page.getByRole('button', { name: 'Combine two metrics for metric' }).click();
   await page.getByRole('combobox', { name: 'Second metric' }).selectOption('goals_per60');
   await page.locator('label', { hasText: 'minus' }).click();
@@ -54,7 +74,7 @@ test('export the builder chart at its artboard size', async ({ page }) => {
     page.waitForEvent('download'),
     page.getByRole('button', { name: /PNG image/ }).click(),
   ]);
-  expect(png.suggestedFilename()).toBe('xgf-60-vs-xga-60-1600x900.png');
+  expect(png.suggestedFilename()).toBe('expected-goals-for-vs-against-per-60-1600x900.png');
   const bytes = await readFile(await png.path());
   expect(bytes.readUInt32BE(16)).toBe(1600);
   expect(bytes.readUInt32BE(20)).toBe(900);
