@@ -2,10 +2,11 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use axum::Router;
+use axum::extract::DefaultBodyLimit;
 use axum::http::{HeaderName, HeaderValue, Method, Request, header};
 use axum::middleware::{self, Next};
 use axum::response::Response;
-use axum::routing::get;
+use axum::routing::{get, patch, post, put};
 use tower_http::compression::CompressionLayer;
 use tower_http::cors::{Any, CorsLayer};
 use tower_http::request_id::{MakeRequestUuid, PropagateRequestIdLayer, SetRequestIdLayer};
@@ -14,12 +15,14 @@ use tower_http::set_header::SetResponseHeaderLayer;
 use tower_http::timeout::TimeoutLayer;
 use tower_http::trace::TraceLayer;
 
-use crate::routes::{catalog, skaters, teams};
+use crate::routes::{auth, catalog, charts, skaters, teams};
+use crate::session::{AuthState, same_origin_only};
 use crate::{ApiError, Store};
 
 #[derive(Debug, Clone)]
 pub struct AppState {
     pub store: Store,
+    pub auth: AuthState,
 }
 
 #[derive(Debug, Clone)]
@@ -43,7 +46,8 @@ const CONTENT_SECURITY_POLICY: &str = "default-src 'self'; script-src 'self'; \
      style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; \
      connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'";
 
-fn api_routes() -> Router<AppState> {
+/// Public, read-only data. Any site may read it (no credentials are involved).
+fn data_routes() -> Router<AppState> {
     Router::new()
         .route("/health", get(catalog::health))
         .route("/v1/catalog", get(catalog::catalog))
@@ -51,12 +55,42 @@ fn api_routes() -> Router<AppState> {
         .route("/v1/skaters/cards", get(skaters::cards))
         .route("/v1/skaters/search", get(skaters::search))
         .route("/v1/teams", get(teams::table))
-        .fallback(|| async { ApiError::NotFound("There is no API endpoint at this path.".into()) })
         .layer(
             CorsLayer::new()
                 .allow_origin(Any)
                 .allow_methods([Method::GET]),
         )
+}
+
+/// Largest JSON body the account routes accept; a saved chart is well under 3 KiB.
+const ACCOUNT_BODY_LIMIT: usize = 16 * 1024;
+
+/// Accounts and saved charts. Same-origin only (no CORS), never cached, small bodies.
+fn account_routes() -> Router<AppState> {
+    Router::new()
+        .route("/v1/auth/register", post(auth::register))
+        .route("/v1/auth/login", post(auth::login))
+        .route("/v1/auth/logout", post(auth::logout))
+        .route("/v1/auth/me", get(auth::me).delete(auth::delete_account))
+        .route("/v1/auth/password", put(auth::change_password))
+        .route("/v1/charts", get(charts::list).post(charts::save))
+        .route(
+            "/v1/charts/{id}",
+            patch(charts::rename).delete(charts::delete),
+        )
+        .layer(middleware::from_fn(same_origin_only))
+        .layer(DefaultBodyLimit::max(ACCOUNT_BODY_LIMIT))
+        .layer(SetResponseHeaderLayer::overriding(
+            header::CACHE_CONTROL,
+            HeaderValue::from_static("no-store"),
+        ))
+}
+
+fn api_routes() -> Router<AppState> {
+    Router::new()
+        .merge(data_routes())
+        .merge(account_routes())
+        .fallback(|| async { ApiError::NotFound("There is no API endpoint at this path.".into()) })
 }
 
 /// Caching for the front end. Fingerprinted build assets (`/assets/name-hash.js`) never

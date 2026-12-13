@@ -1,9 +1,13 @@
 //! Natural Stat Trick HTML tables.
 //!
-//! NST publishes rich, free tables for personal use and asks automated users to be
-//! gentle; the default client waits ten seconds between NST requests and caches pages.
-//! NST sits behind Cloudflare, which refuses many data-centre addresses: such refusals
+//! NST publishes rich, free tables for personal use. Its robots.txt asks crawlers to
+//! wait 240 seconds between requests, which the default client honours, and NST sits
+//! behind Cloudflare, which refuses many automated clients outright: such refusals
 //! surface as [`crate::FetchError::Blocked`] with guidance, never as silent empty data.
+//!
+//! The dependable route is [`crate::saved::SavedPages`]: a person opens the pages
+//! listed by [`season_pages`] in their own browser, saves them, and the ingest reads
+//! the files instead of contacting NST at all.
 //!
 //! Skater numbers come from two tables (individual and on-ice) joined on the NHL
 //! player id found in each row's player link.
@@ -96,6 +100,56 @@ pub fn teams_url(season: Season, situation: Situation) -> Url {
             ("loc", "B"),
         ],
     )
+}
+
+/// One NST page needed for a season, and the file name it is saved under.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SeasonPage {
+    pub url: Url,
+    pub file_name: String,
+}
+
+/// Every page [`crate::ingest_season`] reads from NST for one season: for each game
+/// state, the individual and on-ice skater tables and the team table.
+pub fn season_pages(season: Season) -> Vec<SeasonPage> {
+    Situation::ALL
+        .into_iter()
+        .flat_map(|situation| {
+            [
+                players_url(season, situation, PlayerTable::Individual),
+                players_url(season, situation, PlayerTable::OnIce),
+                teams_url(season, situation),
+            ]
+        })
+        .filter_map(|url| {
+            let file_name = saved_file_name(&url)?;
+            Some(SeasonPage { url, file_name })
+        })
+        .collect()
+}
+
+/// The file a saved copy of an NST page is expected under, such as
+/// `20242025-5v5-skaters-individual.html`. `None` for pages the ingest never reads.
+pub fn saved_file_name(url: &Url) -> Option<String> {
+    if url.host_str() != Some("www.naturalstattrick.com") {
+        return None;
+    }
+    let query: HashMap<_, _> = url.query_pairs().collect();
+    let season = query.get("fromseason")?;
+    if query.get("thruseason") != Some(season) || !season.chars().all(|c| c.is_ascii_digit()) {
+        return None;
+    }
+    let situation = match query.get("sit")?.as_ref() {
+        sit @ ("all" | "5v5" | "5v4" | "4v5") => sit.to_owned(),
+        _ => return None,
+    };
+    let table = match (url.path(), query.get("stdoi").map(AsRef::as_ref)) {
+        ("/playerteams.php", Some("std")) => "skaters-individual",
+        ("/playerteams.php", Some("oi")) => "skaters-on-ice",
+        ("/teamtable.php", None) => "teams",
+        _ => return None,
+    };
+    Some(format!("{season}-{situation}-{table}.html"))
 }
 
 fn selector(css: &str) -> Selector {
@@ -426,6 +480,35 @@ mod tests {
         let teams = teams_url(season, Situation::All);
         assert_eq!(teams.path(), "/teamtable.php");
         assert!(teams.as_str().contains("sit=all"));
+    }
+
+    #[test]
+    fn lists_every_page_a_season_needs_with_distinct_file_names() {
+        let pages = season_pages(Season::new(2024).unwrap());
+        assert_eq!(pages.len(), Situation::ALL.len() * 3);
+        let names: std::collections::HashSet<_> =
+            pages.iter().map(|p| p.file_name.as_str()).collect();
+        assert_eq!(names.len(), pages.len());
+        assert!(names.contains("20242025-5v5-skaters-individual.html"));
+        assert!(names.contains("20242025-4v5-skaters-on-ice.html"));
+        assert!(names.contains("20242025-all-teams.html"));
+    }
+
+    #[test]
+    fn saved_file_names_only_cover_pages_the_ingest_reads() {
+        let other_host = Url::parse(
+            "https://example.com/teamtable.php?fromseason=20242025&thruseason=20242025&sit=all",
+        )
+        .unwrap();
+        assert_eq!(saved_file_name(&other_host), None);
+        let range = Url::parse("https://www.naturalstattrick.com/teamtable.php?fromseason=20232024&thruseason=20242025&sit=all").unwrap();
+        assert_eq!(saved_file_name(&range), None);
+        let odd_state = Url::parse("https://www.naturalstattrick.com/teamtable.php?fromseason=20242025&thruseason=20242025&sit=3v3").unwrap();
+        assert_eq!(saved_file_name(&odd_state), None);
+        let traversal = Url::parse("https://www.naturalstattrick.com/teamtable.php?fromseason=..%2F..&thruseason=..%2F..&sit=all").unwrap();
+        assert_eq!(saved_file_name(&traversal), None);
+        let game = Url::parse("https://www.naturalstattrick.com/game.php?fromseason=20242025&thruseason=20242025&sit=all").unwrap();
+        assert_eq!(saved_file_name(&game), None);
     }
 
     #[test]

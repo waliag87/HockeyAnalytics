@@ -338,6 +338,28 @@ mod tests {
         assert_eq!(snap.sources[0].name, "Natural Stat Trick");
     }
 
+    #[tokio::test]
+    async fn ingests_nst_from_saved_pages_without_contacting_nst() {
+        let dir = tempfile::tempdir().unwrap();
+        for page in nst::season_pages(season()) {
+            let body = if page.file_name.ends_with("teams.html") {
+                include_str!("../tests/fixtures/nst_teams.html")
+            } else if page.file_name.ends_with("on-ice.html") {
+                include_str!("../tests/fixtures/nst_players_on_ice.html")
+            } else {
+                include_str!("../tests/fixtures/nst_players_individual.html")
+            };
+            std::fs::write(dir.path().join(&page.file_name), body).unwrap();
+        }
+        // The fake serves nothing, so any NST request reaching it would fail the ingest.
+        let saved = crate::SavedPages::new(dir.path(), FakeFetch::default());
+        let snap = ingest_season(&saved, season(), SourceKind::NaturalStatTrick, Utc::now())
+            .await
+            .unwrap();
+        assert_eq!(snap.skaters.len(), 3 * 4);
+        assert_eq!(snap.sources[0].name, "Natural Stat Trick");
+    }
+
     #[test]
     fn parses_source_names() {
         assert_eq!(

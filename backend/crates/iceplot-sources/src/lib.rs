@@ -10,6 +10,7 @@
 //! * [`moneypuck`]: season summary CSVs (skaters and teams, every situation).
 //! * [`nst`]: Natural Stat Trick HTML tables (individual and on-ice skater tables, team table).
 //! * [`nhl`]: the NHL's public JSON API, for team names, divisions and standings.
+//! * [`saved`]: Natural Stat Trick pages saved by a person, read in place of the site.
 
 #![cfg_attr(test, allow(clippy::float_cmp))]
 
@@ -19,8 +20,10 @@ pub mod moneypuck;
 pub mod nhl;
 pub mod nst;
 pub mod pipeline;
+pub mod saved;
 pub mod table;
 
 pub use error::SourceError;
 pub use fetch::{Fetch, FetchError, PoliteClient, PoliteClientConfig};
 pub use pipeline::{SourceKind, ingest_season};
+pub use saved::SavedPages;

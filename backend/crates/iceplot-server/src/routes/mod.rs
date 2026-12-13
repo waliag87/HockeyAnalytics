@@ -1,7 +1,9 @@
 //! Route handlers. Each handler validates its query, reads the current dataset
 //! snapshot without locking, and responds with a cacheable JSON document.
 
+pub mod auth;
 pub mod catalog;
+pub mod charts;
 pub mod skaters;
 pub mod teams;
 

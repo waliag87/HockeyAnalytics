@@ -61,9 +61,10 @@ impl Default for PoliteClientConfig {
             )
             .to_owned(),
             min_interval: Duration::from_secs(2),
+            // NST's robots.txt asks every crawler for 240 seconds between requests.
             host_intervals: HashMap::from([(
                 "www.naturalstattrick.com".to_owned(),
-                Duration::from_secs(10),
+                Duration::from_secs(240),
             )]),
             max_retries: 3,
             base_backoff: Duration::from_secs(2),

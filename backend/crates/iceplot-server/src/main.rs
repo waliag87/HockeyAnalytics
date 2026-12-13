@@ -1,16 +1,18 @@
 //! `iceplot`: serve the API (and front end) or ingest seasons from public sources.
 
 use std::net::SocketAddr;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use anyhow::Context;
 use clap::{Parser, Subcommand};
 use iceplot_core::Season;
+use iceplot_server::accounts::{Accounts, AccountsConfig};
 use iceplot_server::refresh::{self, RefreshConfig};
+use iceplot_server::session::{AuthState, CookiePolicy};
 use iceplot_server::store::load_dir;
 use iceplot_server::{AppConfig, AppState, Store, router};
-use iceplot_sources::{PoliteClient, PoliteClientConfig, SourceKind};
+use iceplot_sources::{Fetch, PoliteClient, PoliteClientConfig, SavedPages, SourceKind, nst};
 use tracing_subscriber::EnvFilter;
 
 #[derive(Debug, Parser)]
@@ -42,6 +44,18 @@ enum Command {
         source: SourceKind,
         #[arg(long, env = "ICEPLOT_CACHE_DIR")]
         cache_dir: Option<PathBuf>,
+        /// SQLite database for accounts and saved charts.
+        /// Defaults to `accounts.sqlite3` inside the data directory.
+        #[arg(long, env = "ICEPLOT_DB")]
+        db: Option<PathBuf>,
+        /// Send the session cookie over plain HTTP too. Only for local development
+        /// without HTTPS; never in production.
+        #[arg(long, env = "ICEPLOT_INSECURE_COOKIES")]
+        insecure_cookies: bool,
+        /// Trust the last `X-Forwarded-For` entry as the client address, for rate
+        /// limiting. Set this only when a reverse proxy sits in front of the server.
+        #[arg(long, env = "ICEPLOT_TRUST_FORWARDED_FOR")]
+        trust_forwarded_for: bool,
     },
     /// Download seasons and write snapshot files.
     Ingest {
@@ -55,6 +69,17 @@ enum Command {
         /// Cache raw downloads here so re-runs are kind to the source sites.
         #[arg(long, env = "ICEPLOT_CACHE_DIR")]
         cache_dir: Option<PathBuf>,
+        /// Read Natural Stat Trick tables from pages saved in this folder instead of
+        /// requesting them (implies `--source nst`). See `iceplot nst-pages`.
+        #[arg(long, value_name = "DIR")]
+        nst_pages: Option<PathBuf>,
+    },
+    /// List the Natural Stat Trick pages to save for `ingest --nst-pages`, and the
+    /// file name each one is read from.
+    NstPages {
+        /// Season by starting year (e.g. 2024 for 2024–25).
+        #[arg(long)]
+        season: Season,
     },
 }
 
@@ -106,6 +131,9 @@ async fn main() -> anyhow::Result<()> {
             refresh_hours,
             source,
             cache_dir,
+            db,
+            insecure_cookies,
+            trust_forwarded_for,
         } => {
             let dataset = load_dir(&data_dir)?;
             if dataset.is_empty() {
@@ -122,8 +150,25 @@ async fn main() -> anyhow::Result<()> {
                 };
                 tokio::spawn(refresh::run(client(cache_dir)?, store.clone(), config));
             }
+            let db = db.unwrap_or_else(|| data_dir.join("accounts.sqlite3"));
+            let config = AccountsConfig::default();
+            let cookie = CookiePolicy {
+                secure: !insecure_cookies,
+                max_age: config.session_ttl,
+            };
+            if insecure_cookies {
+                tracing::warn!(
+                    "session cookies will be sent over plain HTTP; use this only for local development"
+                );
+            }
+            let accounts = Accounts::open(&db, config)
+                .with_context(|| format!("opening the accounts database {}", db.display()))?;
+            let auth = AuthState {
+                trust_forwarded_for,
+                ..AuthState::new(accounts, cookie)
+            };
             let app = router(
-                AppState { store },
+                AppState { store, auth },
                 &AppConfig {
                     static_dir,
                     ..AppConfig::default()
@@ -133,30 +178,60 @@ async fn main() -> anyhow::Result<()> {
                 .await
                 .with_context(|| format!("binding {addr}"))?;
             tracing::info!(%addr, "listening");
-            axum::serve(listener, app)
-                .with_graceful_shutdown(shutdown_signal())
-                .await?;
+            axum::serve(
+                listener,
+                app.into_make_service_with_connect_info::<SocketAddr>(),
+            )
+            .with_graceful_shutdown(shutdown_signal())
+            .await?;
         }
         Command::Ingest {
             seasons,
             source,
             data_dir,
             cache_dir,
+            nst_pages,
         } => {
             let fetch = client(cache_dir)?;
-            for season in seasons {
-                let (path, snapshot) = refresh::ingest_to_disk(&fetch, season, source, &data_dir)
-                    .await
-                    .with_context(|| format!("ingesting {season}"))?;
-                tracing::info!(
-                    %season,
-                    path = %path.display(),
-                    skaters = snapshot.skaters.len(),
-                    teams = snapshot.teams.len(),
-                    "wrote snapshot"
-                );
+            match nst_pages {
+                Some(dir) => {
+                    let saved = SavedPages::new(dir, fetch);
+                    ingest(&saved, &seasons, SourceKind::NaturalStatTrick, &data_dir).await?;
+                }
+                None => ingest(&fetch, &seasons, source, &data_dir).await?,
             }
         }
+        Command::NstPages { season } => {
+            println!(
+                "Open each page in a browser and save it (HTML only) under the name shown,\n\
+                 all in one folder. Then run:\n  iceplot ingest --season {} --nst-pages <folder>\n",
+                season.start_year()
+            );
+            for page in nst::season_pages(season) {
+                println!("{}\n  {}\n", page.file_name, page.url);
+            }
+        }
+    }
+    Ok(())
+}
+
+async fn ingest<F: Fetch>(
+    fetch: &F,
+    seasons: &[Season],
+    source: SourceKind,
+    data_dir: &Path,
+) -> anyhow::Result<()> {
+    for &season in seasons {
+        let (path, snapshot) = refresh::ingest_to_disk(fetch, season, source, data_dir)
+            .await
+            .with_context(|| format!("ingesting {season}"))?;
+        tracing::info!(
+            %season,
+            path = %path.display(),
+            skaters = snapshot.skaters.len(),
+            teams = snapshot.teams.len(),
+            "wrote snapshot"
+        );
     }
     Ok(())
 }
