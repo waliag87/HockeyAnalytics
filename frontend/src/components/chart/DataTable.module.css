@@ -1,0 +1,36 @@
+.table {
+  width: 100%;
+  font-size: var(--t-sm);
+  font-variant-numeric: tabular-nums;
+}
+
+.table caption {
+  padding: var(--s-3) var(--s-4);
+  text-align: left;
+  font-weight: 700;
+  font-size: var(--t-base);
+}
+
+.table th,
+.table td {
+  padding: var(--s-2) var(--s-4);
+  border-top: 1px solid var(--line);
+  text-align: left;
+  white-space: nowrap;
+}
+
+.table thead th {
+  position: sticky;
+  top: 0;
+  background: var(--surface-raised);
+  color: var(--ink);
+  vertical-align: bottom;
+}
+
+.table .num {
+  text-align: right;
+}
+
+.table tbody tr:hover {
+  background: var(--surface-raised);
+}

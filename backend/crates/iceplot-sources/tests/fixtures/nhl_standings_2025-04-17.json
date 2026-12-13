@@ -1,0 +1,49 @@
+{
+  "wildCardIndicator": true,
+  "standings": [
+    {
+      "conferenceName": "Eastern",
+      "divisionName": "Atlantic",
+      "gamesPlayed": 82,
+      "wins": 52,
+      "losses": 26,
+      "otLosses": 4,
+      "points": 108,
+      "teamName": {
+        "default": "Toronto Maple Leafs",
+        "fr": "Maple Leafs de Toronto"
+      },
+      "teamCommonName": {
+        "default": "Maple Leafs"
+      },
+      "teamAbbrev": {
+        "default": "TOR"
+      },
+      "seasonId": 20242025,
+      "date": "2025-04-17",
+      "pointPctg": 0.658537
+    },
+    {
+      "conferenceName": "Western",
+      "divisionName": "Pacific",
+      "gamesPlayed": 82,
+      "wins": 48,
+      "losses": 29,
+      "otLosses": 5,
+      "points": 101,
+      "teamName": {
+        "default": "Edmonton Oilers",
+        "fr": "Oilers d'Edmonton"
+      },
+      "teamCommonName": {
+        "default": "Oilers"
+      },
+      "teamAbbrev": {
+        "default": "EDM"
+      },
+      "seasonId": 20242025,
+      "date": "2025-04-17",
+      "pointPctg": 0.615854
+    }
+  ]
+}

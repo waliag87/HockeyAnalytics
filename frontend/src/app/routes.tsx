@@ -1,0 +1,51 @@
+import type { RouteObject } from 'react-router';
+import { Layout } from '../components/layout/Layout';
+import { HomePage } from '../pages/HomePage';
+import { NotFoundPage } from '../pages/NotFoundPage';
+import { RouteError } from '../pages/RouteError';
+import { Loading } from '../components/status/Status';
+
+/*
+ * The home page ships in the main bundle; every other page is its own chunk, loaded
+ * on navigation (React Router waits for it, so there is no flash of empty content).
+ */
+export const routes: RouteObject[] = [
+  {
+    element: <Layout />,
+    errorElement: <RouteError />,
+    // Shown for the moment a lazily loaded page is fetched on first load.
+    hydrateFallbackElement: <Loading label="Loading Iceplot…" />,
+    children: [
+      { index: true, element: <HomePage /> },
+      {
+        path: 'studio/card',
+        lazy: async () => ({ Component: (await import('../pages/studio/CardStudio')).CardStudio }),
+      },
+      {
+        path: 'studio/compare',
+        lazy: async () => ({
+          Component: (await import('../pages/studio/CompareStudio')).CompareStudio,
+        }),
+      },
+      {
+        path: 'studio/scatter',
+        lazy: async () => ({
+          Component: (await import('../pages/studio/ScatterStudio')).ScatterStudio,
+        }),
+      },
+      {
+        path: 'studio/leaderboard',
+        lazy: async () => ({
+          Component: (await import('../pages/studio/LeaderboardStudio')).LeaderboardStudio,
+        }),
+      },
+      {
+        path: 'methodology',
+        lazy: async () => ({
+          Component: (await import('../pages/MethodologyPage')).MethodologyPage,
+        }),
+      },
+      { path: '*', element: <NotFoundPage /> },
+    ],
+  },
+];

@@ -1,0 +1,39 @@
+.panel {
+  display: grid;
+  gap: var(--s-3);
+  justify-items: start;
+  padding: var(--s-6);
+  border: 1px dashed var(--line-strong);
+  border-radius: var(--radius-panel);
+  background: var(--surface);
+}
+
+.panel h2 {
+  font-size: var(--t-2xl);
+}
+
+.error {
+  border-style: solid;
+  border-color: var(--danger);
+}
+
+.error h2 {
+  color: var(--danger);
+}
+
+.loading {
+  display: grid;
+  place-items: center;
+  min-height: 18rem;
+  color: var(--ink-2);
+}
+
+.retry {
+  min-height: var(--target);
+  padding: 0 var(--s-4);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-control);
+  background: var(--surface);
+  font-weight: 700;
+  cursor: pointer;
+}

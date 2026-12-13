@@ -1,0 +1,159 @@
+.studio {
+  display: grid;
+  grid-template-columns: minmax(17rem, 21rem) minmax(0, 1fr);
+  grid-template-areas:
+    'head head'
+    'controls output';
+  gap: var(--s-5) var(--s-6);
+  align-items: start;
+}
+
+.head {
+  grid-area: head;
+  display: grid;
+  gap: var(--s-2);
+  max-width: var(--measure);
+}
+
+.head h1 {
+  font-size: var(--t-3xl);
+}
+
+.head p {
+  color: var(--ink-2);
+  font-size: var(--t-lg);
+}
+
+.controls {
+  grid-area: controls;
+  position: sticky;
+  top: var(--s-4);
+  display: grid;
+  gap: var(--s-4);
+  padding: var(--s-5);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-panel);
+  background: var(--surface);
+}
+
+.panelTitle {
+  font-size: var(--t-xl);
+}
+
+.controlStack {
+  display: grid;
+  gap: var(--s-5);
+}
+
+.output {
+  grid-area: output;
+  min-width: 0;
+}
+
+.inlineButton {
+  display: inline;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--blueline);
+  font: inherit;
+  font-weight: 700;
+  text-decoration: underline;
+  text-underline-offset: 0.15em;
+  cursor: pointer;
+  /* Inline text buttons sit in running hint text, where WCAG 2.5.8 exempts them. */
+}
+
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s-2);
+  min-height: var(--target);
+  padding-left: var(--s-3);
+  border: 1px solid var(--line-strong);
+  border-radius: 999px;
+  background: var(--surface-raised);
+  font-weight: 600;
+}
+
+.chipRemove {
+  display: inline-grid;
+  place-items: center;
+  width: var(--target);
+  height: var(--target);
+  margin: -1px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  background: none;
+  color: var(--ink-2);
+  cursor: pointer;
+}
+
+.chipRemove:hover {
+  color: var(--ink);
+  border-color: var(--line-strong);
+}
+
+.chipRemove svg {
+  width: 1rem;
+  height: 1rem;
+}
+
+.swatch {
+  width: 0.875rem;
+  height: 0.875rem;
+  flex: none;
+}
+
+.row {
+  display: flex;
+  align-items: end;
+  gap: var(--s-2);
+}
+
+.row > :first-child {
+  flex: 1;
+}
+
+.secondary {
+  min-height: var(--target);
+  padding: 0 var(--s-4);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-control);
+  background: var(--surface);
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.secondary:hover {
+  border-color: var(--ink);
+}
+
+.note {
+  color: var(--ink-2);
+  font-size: var(--t-sm);
+}
+
+@media (max-width: 60rem) {
+  .studio {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas:
+      'head'
+      'controls'
+      'output';
+  }
+
+  .controls {
+    position: static;
+  }
+}

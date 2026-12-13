@@ -1,0 +1,35 @@
+{
+  "season": "20242025",
+  "gameType": 2,
+  "skaters": [
+    {
+      "playerId": 8473512,
+      "headshot": "https://assets.nhle.com/mugs/nhl/20242025/OTT/8473512.png",
+      "firstName": {
+        "default": "Claude"
+      },
+      "lastName": {
+        "default": "Giroux"
+      },
+      "positionCode": "R",
+      "gamesPlayed": 81,
+      "goals": 15,
+      "assists": 35
+    },
+    {
+      "playerId": 8482116,
+      "headshot": "https://assets.nhle.com/mugs/nhl/20242025/OTT/8482116.png",
+      "firstName": {
+        "default": "Tim"
+      },
+      "lastName": {
+        "default": "Stützle"
+      },
+      "positionCode": "C",
+      "gamesPlayed": 82,
+      "goals": 24,
+      "assists": 55
+    }
+  ],
+  "goalies": []
+}

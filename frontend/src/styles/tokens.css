@@ -1,0 +1,88 @@
+/*
+ * Design tokens. The palette borrows from the rink itself: ice for the page, boards
+ * navy for ink, and the blue line and red line as the only two accents. Contrast
+ * ratios for every text/surface pair are asserted in src/styles/tokens.test.ts.
+ */
+:root {
+  color-scheme: light;
+  --ice: #eef3f7;
+  --surface: #ffffff;
+  --surface-raised: #f7fafc;
+  --ink: #0e2034;
+  --ink-2: #44566b;
+  --line: #d3dde6;
+  --line-strong: #6e8193;
+  --blueline: #1b4fb8;
+  --blueline-ink: #ffffff;
+  --blueline-wash: #e2ebfa;
+  --redline: #c21f3a;
+  --focus: #1b4fb8;
+  --danger: #a3172d;
+  --shadow: 0 1px 2px rgb(14 32 52 / 0.06), 0 8px 24px -12px rgb(14 32 52 / 0.18);
+
+  --font-display: 'Big Shoulders Display', 'Arial Narrow', sans-serif;
+  --font-body:
+    'Atkinson Hyperlegible Next Variable', 'Atkinson Hyperlegible Next', system-ui, sans-serif;
+
+  --t-sm: 0.875rem;
+  --t-base: 1.0625rem;
+  --t-lg: 1.3125rem;
+  --t-xl: 1.5rem;
+  --t-2xl: 2.25rem;
+  --t-3xl: 3rem;
+  --t-display: clamp(3rem, 7.5vw, 5.25rem);
+
+  --s-1: 0.25rem;
+  --s-2: 0.5rem;
+  --s-3: 0.75rem;
+  --s-4: 1rem;
+  --s-5: 1.5rem;
+  --s-6: 2rem;
+  --s-7: 3rem;
+  --s-8: 4.5rem;
+
+  --radius-control: 6px;
+  --radius-panel: 10px;
+  --measure: 68ch;
+  --page-max: 84rem;
+  --target: 2.75rem; /* 44px minimum touch target */
+  --ease: cubic-bezier(0.2, 0.7, 0.2, 1);
+}
+
+:root[data-theme='dark'] {
+  color-scheme: dark;
+  --ice: #0b1828;
+  --surface: #112338;
+  --surface-raised: #162b44;
+  --ink: #e6eef6;
+  --ink-2: #a3b3c4;
+  --line: #24384f;
+  --line-strong: #6f86a0;
+  --blueline: #8db8ff;
+  --blueline-ink: #0b1828;
+  --blueline-wash: #1a3354;
+  --redline: #ff7a8c;
+  --focus: #8db8ff;
+  --danger: #ff8fa0;
+  --shadow: 0 1px 2px rgb(0 0 0 / 0.3), 0 10px 30px -14px rgb(0 0 0 / 0.6);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme='light']) {
+    color-scheme: dark;
+    --ice: #0b1828;
+    --surface: #112338;
+    --surface-raised: #162b44;
+    --ink: #e6eef6;
+    --ink-2: #a3b3c4;
+    --line: #24384f;
+    --line-strong: #6f86a0;
+    --blueline: #8db8ff;
+    --blueline-ink: #0b1828;
+    --blueline-wash: #1a3354;
+    --redline: #ff7a8c;
+    --focus: #8db8ff;
+    --danger: #ff8fa0;
+    --shadow: 0 1px 2px rgb(0 0 0 / 0.3), 0 10px 30px -14px rgb(0 0 0 / 0.6);
+  }
+}
