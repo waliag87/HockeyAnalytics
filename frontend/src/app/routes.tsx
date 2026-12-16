@@ -54,14 +54,17 @@ export const routes: RouteObject[] = [
       },
       {
         path: 'sign-in',
-        lazy: async () => ({ Component: (await import('../pages/account/AuthPages')).SignInPage }),
+        lazy: async () => ({ Component: (await import('../pages/account/SignInPage')).SignInPage }),
       },
-      {
-        path: 'create-account',
-        lazy: async () => ({
-          Component: (await import('../pages/account/AuthPages')).CreateAccountPage,
-        }),
-      },
+      // Accounts come from Google now, so there is nothing to sign up for; old links
+      // to the sign-up page land on sign-in, keeping where they were headed.
+      ...['sign-up', 'create-account', 'register'].map((path) => ({
+        path,
+        loader: ({ request }: { request: Request }) => {
+          const next = new URL(request.url).searchParams.get('next');
+          return redirect(next ? `/sign-in?next=${encodeURIComponent(next)}` : '/sign-in');
+        },
+      })),
       {
         path: 'my-charts',
         lazy: async () => ({

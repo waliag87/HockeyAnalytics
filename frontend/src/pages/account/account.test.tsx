@@ -1,8 +1,8 @@
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { http, HttpResponse } from 'msw';
-import { safeNext } from '../../api/account';
-import { savedCharts, seedAccount } from '../../test/accountsFake';
+import { googleSignInUrl, safeNext } from '../../api/account';
+import { accountExists, savedCharts, seedAccount } from '../../test/accountsFake';
 import { expectNoAxeViolations } from '../../test/axe';
 import { renderRoute } from '../../test/renderRoute';
 import { server } from '../../test/server';
@@ -12,100 +12,98 @@ const header = () => within(screen.getByRole('banner'));
 describe('safeNext', () => {
   it('follows only paths on this site', () => {
     expect(safeNext('/studio/card?player=1')).toBe('/studio/card?player=1');
-    for (const raw of [null, '', 'https://evil.example', '//evil.example', '/\\evil.example'])
+    for (const raw of [
+      null,
+      '',
+      'https://evil.example',
+      '//evil.example',
+      '/\\evil.example',
+      '/ok\\..\\x',
+    ])
       expect(safeNext(raw)).toBe('/my-charts');
   });
 });
 
+describe('googleSignInUrl', () => {
+  it('asks the server to return to a path on this site, and nowhere else', () => {
+    expect(googleSignInUrl('/make?chart=bar&metric=goals')).toBe(
+      '/api/v1/auth/google/start?return_to=%2Fmake%3Fchart%3Dbar%26metric%3Dgoals',
+    );
+    expect(googleSignInUrl('//evil.example')).toBe('/api/v1/auth/google/start?return_to=%2F');
+  });
+});
+
+const googleButton = () => screen.findByRole('link', { name: 'Sign in with Google' });
+
 describe('sign in', () => {
-  it('checks for empty fields, then explains wrong credentials and moves focus there', async () => {
-    seedAccount('sam', { signedIn: false });
-    const user = userEvent.setup();
+  it('offers one way in: Sign in with Google, returning to My charts by default', async () => {
     const { container } = renderRoute('/sign-in');
     expect(await screen.findByRole('heading', { level: 1, name: 'Sign in' })).toBeInTheDocument();
     expect(document.title).toBe('Sign in | Iceplot');
     expect(await header().findByRole('link', { name: 'Sign in' })).toBeInTheDocument();
-
-    await user.click(screen.getByRole('button', { name: 'Sign in' }));
-    const username = screen.getByLabelText('Username');
-    expect(username).toHaveAttribute('aria-invalid', 'true');
-    expect(username).toHaveAccessibleDescription('Enter a username.');
-    expect(username).toHaveAttribute('autocomplete', 'username');
-    expect(screen.getByLabelText('Password')).toHaveAttribute('autocomplete', 'current-password');
-
-    await user.type(username, 'sam');
-    await user.type(screen.getByLabelText('Password'), 'wrong password');
-    await user.click(screen.getByRole('button', { name: 'Sign in' }));
-    const alert = await screen.findByRole('alert');
-    expect(alert).toHaveTextContent('The username or password is incorrect.');
-    expect(alert).toHaveFocus();
+    expect(await googleButton()).toHaveAttribute(
+      'href',
+      '/api/v1/auth/google/start?return_to=%2Fmy-charts',
+    );
+    expect(screen.queryByRole('textbox')).not.toBeInTheDocument();
+    expect(screen.queryByText(/password/i, { selector: 'label' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(screen.getByText(/keeps your name, your email address/)).toBeInTheDocument();
     await expectNoAxeViolations(container);
   });
 
-  it('reveals the password on request', async () => {
-    const user = userEvent.setup();
-    renderRoute('/sign-in');
-    const password = await screen.findByLabelText('Password');
-    expect(password).toHaveAttribute('type', 'password');
-    const reveal = screen.getByRole('button', { name: 'Show password for password' });
-    await user.click(reveal);
-    expect(reveal).toHaveAttribute('aria-pressed', 'true');
-    expect(password).toHaveAttribute('type', 'text');
-  });
-
-  it('returns to the page that asked, and shows who is signed in', async () => {
-    seedAccount('sam', { signedIn: false });
-    const user = userEvent.setup();
-    const { router } = renderRoute(`/sign-in?next=${encodeURIComponent('/methodology?from=card')}`);
-    await user.type(await screen.findByLabelText('Username'), 'SAM');
-    await user.type(screen.getByLabelText('Password'), 'goals are good');
-    await user.click(screen.getByRole('button', { name: 'Sign in' }));
-    await waitFor(() => expect(router.state.location.pathname).toBe('/methodology'));
-    expect(router.state.location.search).toBe('?from=card');
-    expect(await header().findByRole('link', { name: 'sam, account settings' })).toHaveAttribute(
+  it('carries the page that asked through Google and back', async () => {
+    renderRoute(`/sign-in?next=${encodeURIComponent('/make?chart=scatter&entity=teams')}`);
+    expect(await googleButton()).toHaveAttribute(
       'href',
-      '/account',
+      `/api/v1/auth/google/start?return_to=${encodeURIComponent('/make?chart=scatter&entity=teams')}`,
     );
   });
 
   it('ignores a next parameter that leaves the site', async () => {
-    seedAccount('sam', { signedIn: false });
-    const user = userEvent.setup();
-    const { router } = renderRoute('/sign-in?next=//evil.example/steal');
-    expect(await screen.findByRole('link', { name: 'Create an account' })).toHaveAttribute(
+    renderRoute('/sign-in?next=//evil.example/steal');
+    expect(await googleButton()).toHaveAttribute(
       'href',
-      '/create-account',
+      '/api/v1/auth/google/start?return_to=%2Fmy-charts',
     );
-    await user.type(screen.getByLabelText('Username'), 'sam');
-    await user.type(screen.getByLabelText('Password'), 'goals are good');
-    await user.click(screen.getByRole('button', { name: 'Sign in' }));
-    await waitFor(() => expect(router.state.location.pathname).toBe('/my-charts'));
   });
-});
 
-describe('create account', () => {
-  it('explains a taken username, then creates the account and opens My charts', async () => {
-    seedAccount('sam', { signedIn: false });
-    const user = userEvent.setup();
-    const { router, container } = renderRoute('/create-account');
-    const username = await screen.findByLabelText('Username');
-    expect(username).toHaveAccessibleDescription(
-      '3 to 32 letters, numbers, dots, dashes or underscores.',
+  it.each([
+    ['cancelled', 'Signing in was cancelled'],
+    ['failed', 'Signing in with Google didn’t work'],
+    ['unavailable', 'Sign in with Google isn’t available right now'],
+    ['limited', 'too many sign-in attempts'],
+    ['something-new', 'Signing in with Google didn’t work'],
+  ])('explains ?error=%s and moves focus to the explanation', async (code, text) => {
+    const { container } = renderRoute(`/sign-in?error=${code}&next=%2Faccount`);
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent(text);
+    expect(alert).toHaveFocus();
+    // Trying again still returns to where the person was going.
+    expect(await googleButton()).toHaveAttribute(
+      'href',
+      '/api/v1/auth/google/start?return_to=%2Faccount',
     );
-    expect(screen.getByLabelText('Password')).toHaveAttribute('autocomplete', 'new-password');
     await expectNoAxeViolations(container);
+  });
 
-    await user.type(username, 'Sam');
-    await user.type(screen.getByLabelText('Password'), 'a new password');
-    await user.click(screen.getByRole('button', { name: 'Create account' }));
-    expect(await screen.findByRole('alert')).toHaveTextContent('That username is taken.');
+  it.each(['/sign-up', '/create-account', '/register'])(
+    'sends the old sign-up page %s to sign in',
+    async (path) => {
+      const { router } = renderRoute(`${path}?next=%2Fmake`);
+      await waitFor(() => expect(router.state.location.pathname).toBe('/sign-in'));
+      expect(router.state.location.search).toBe('?next=%2Fmake');
+      expect(await googleButton()).toBeInTheDocument();
+    },
+  );
 
-    await user.clear(username);
-    await user.type(username, 'jordan');
-    await user.click(screen.getByRole('button', { name: 'Create account' }));
-    await waitFor(() => expect(router.state.location.pathname).toBe('/my-charts'));
-    expect(await screen.findByRole('heading', { name: 'No saved charts yet' })).toBeInTheDocument();
-    expect(header().getByRole('link', { name: 'jordan, account settings' })).toBeInTheDocument();
+  it('shows who is signed in', async () => {
+    seedAccount('Sam Reinhart');
+    renderRoute('/sign-in');
+    await googleButton();
+    expect(
+      await header().findByRole('link', { name: 'Sam Reinhart, account settings' }),
+    ).toHaveAttribute('href', '/account');
   });
 });
 
@@ -214,55 +212,46 @@ describe('my charts', () => {
 });
 
 describe('account page', () => {
-  it('shows the account and signs out', async () => {
-    seedAccount('sam');
+  it('shows the name and email address from Google, and signs out', async () => {
+    seedAccount('Sam Reinhart', { email: 'sam@example.com' });
     const user = userEvent.setup();
     const { router, container } = renderRoute('/account');
-    expect(await screen.findByText('sam', { selector: 'dd' })).toBeInTheDocument();
-    expect(screen.getByText('October 1, 2025')).toBeInTheDocument();
+    expect(await screen.findByText('Sam Reinhart', { selector: 'dd' })).toBeInTheDocument();
+    expect(screen.getByText('sam@example.com', { selector: 'dd' })).toBeInTheDocument();
+    expect(screen.queryByText(/password/i)).not.toBeInTheDocument();
     await expectNoAxeViolations(container);
     await user.click(screen.getByRole('button', { name: 'Sign out' }));
     await waitFor(() => expect(router.state.location.pathname).toBe('/'));
     expect(await header().findByRole('link', { name: 'Sign in' })).toBeInTheDocument();
   });
 
-  it('changes the password after checking the current one', async () => {
-    seedAccount('sam');
+  it('asks before deleting the account, and can keep it', async () => {
+    seedAccount('sam', { charts: [{ kind: 'card', title: 'McDavid', query: 'player=1' }] });
     const user = userEvent.setup();
-    renderRoute('/account');
-    const panel = within(await screen.findByRole('region', { name: 'Change password' }));
-    await user.click(panel.getByRole('button', { name: 'Change password' }));
-    expect(panel.getByLabelText('Current password')).toHaveAccessibleDescription(
-      'Enter your current password.',
+    const { container } = renderRoute('/account');
+    const panel = within(await screen.findByRole('region', { name: 'Delete account' }));
+    await user.click(panel.getByRole('button', { name: 'Delete account and charts' }));
+    const confirm = panel.getByRole('button', { name: 'Yes, delete my account and charts' });
+    expect(confirm).toHaveFocus();
+    expect(panel.getByRole('group', { name: 'Delete your account?' })).toBeInTheDocument();
+    await expectNoAxeViolations(container);
+    await user.click(panel.getByRole('button', { name: 'Keep my account' }));
+    await waitFor(() =>
+      expect(panel.getByRole('button', { name: 'Delete account and charts' })).toHaveFocus(),
     );
-
-    await user.type(panel.getByLabelText('Current password'), 'not my password');
-    await user.type(panel.getByLabelText('New password'), 'a better password');
-    await user.click(panel.getByRole('button', { name: 'Change password' }));
-    expect(await panel.findByRole('alert')).toHaveTextContent(
-      'Your current password is incorrect.',
-    );
-
-    await user.clear(panel.getByLabelText('Current password'));
-    await user.type(panel.getByLabelText('Current password'), 'goals are good');
-    await user.click(panel.getByRole('button', { name: 'Change password' }));
-    expect(await panel.findByRole('status')).toHaveTextContent('Password changed.');
-    expect(panel.getByLabelText('New password')).toHaveValue('');
+    expect(accountExists('sam')).toBe(true);
   });
 
-  it('deletes the account only with the password', async () => {
+  it('deletes the account and its charts', async () => {
     seedAccount('sam', { charts: [{ kind: 'card', title: 'McDavid', query: 'player=1' }] });
     const user = userEvent.setup();
     const { router } = renderRoute('/account');
     const panel = within(await screen.findByRole('region', { name: 'Delete account' }));
     await user.click(panel.getByRole('button', { name: 'Delete account and charts' }));
-    expect(panel.getByLabelText('Your password')).toHaveAccessibleDescription(
-      'Enter your password to confirm.',
-    );
-    await user.type(panel.getByLabelText('Your password'), 'goals are good');
-    await user.click(panel.getByRole('button', { name: 'Delete account and charts' }));
+    await user.click(panel.getByRole('button', { name: 'Yes, delete my account and charts' }));
     await waitFor(() => expect(router.state.location.pathname).toBe('/'));
     expect(savedCharts('sam')).toEqual([]);
+    expect(accountExists('sam')).toBe(false);
     expect(await header().findByRole('link', { name: 'Sign in' })).toBeInTheDocument();
   });
 
@@ -271,5 +260,9 @@ describe('account page', () => {
     expect(
       await screen.findByRole('heading', { name: 'You are not signed in' }),
     ).toBeInTheDocument();
+    expect(within(screen.getByRole('main')).getByRole('link', { name: 'Sign in' })).toHaveAttribute(
+      'href',
+      '/sign-in?next=%2Faccount',
+    );
   });
 });

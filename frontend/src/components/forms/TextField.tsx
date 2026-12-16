@@ -1,4 +1,4 @@
-import { useId, useState, type Ref } from 'react';
+import { useId, type Ref } from 'react';
 import styles from './forms.module.css';
 
 interface TextFieldProps {
@@ -7,7 +7,6 @@ interface TextFieldProps {
   onChange: (value: string) => void;
   autoComplete: string;
   name?: string;
-  type?: 'text' | 'password';
   hint?: string;
   /** Shown under the field and linked to it, which also marks the field invalid. */
   error?: string | undefined;
@@ -21,7 +20,6 @@ export function TextField({
   onChange,
   autoComplete,
   name,
-  type = 'text',
   hint,
   error,
   maxLength,
@@ -46,7 +44,7 @@ export function TextField({
         id={id}
         name={name}
         className={styles.input}
-        type={type}
+        type="text"
         value={value}
         autoComplete={autoComplete}
         autoCapitalize="none"
@@ -61,26 +59,6 @@ export function TextField({
           {error}
         </p>
       )}
-    </div>
-  );
-}
-
-type PasswordFieldProps = Omit<TextFieldProps, 'type'>;
-
-/** A password field with a button to show what was typed (WCAG 3.3.8 friendly). */
-export function PasswordField(props: PasswordFieldProps) {
-  const [visible, setVisible] = useState(false);
-  return (
-    <div className={styles.password}>
-      <TextField {...props} type={visible ? 'text' : 'password'} />
-      <button
-        type="button"
-        className={styles.reveal}
-        aria-pressed={visible}
-        onClick={() => setVisible((v) => !v)}
-      >
-        Show password <span className="visually-hidden">for {props.label.toLowerCase()}</span>
-      </button>
     </div>
   );
 }

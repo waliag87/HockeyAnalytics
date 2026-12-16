@@ -1,108 +1,74 @@
-import { useState, type SubmitEvent } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router';
-import { useChangePassword, useDeleteAccount, useSession, useSignOut } from '../../api/account';
+import { useDeleteAccount, useSession, useSignOut } from '../../api/account';
 import { FormAlert } from '../../components/forms/FormAlert';
 import { errorMessage } from '../../components/forms/errorMessage';
-import { PasswordField } from '../../components/forms/TextField';
 import form from '../../components/forms/forms.module.css';
 import { ErrorState, Loading } from '../../components/status/Status';
 import { useDocumentTitle } from '../../hooks/useDocumentTitle';
 import { SignedOut } from './SignedOut';
 import styles from './Account.module.css';
 
-function ChangePassword() {
-  const [current, setCurrent] = useState('');
-  const [next, setNext] = useState('');
-  const [missing, setMissing] = useState<{ current?: string; next?: string }>({});
-  const change = useChangePassword();
-
-  const submit = (event: SubmitEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    const errors = {
-      ...(current ? {} : { current: 'Enter your current password.' }),
-      ...(next ? {} : { next: 'Enter a new password.' }),
-    };
-    setMissing(errors);
-    if (errors.current ?? errors.next) return;
-    change.mutate(
-      { currentPassword: current, newPassword: next },
-      {
-        onSuccess: () => {
-          setCurrent('');
-          setNext('');
-        },
-      },
-    );
-  };
-
-  return (
-    <section className={styles.panel} aria-labelledby="change-password">
-      <h2 id="change-password">Change password</h2>
-      <form className={form.form} onSubmit={submit} noValidate>
-        <FormAlert message={change.isError ? errorMessage(change.error) : null} />
-        <PasswordField
-          label="Current password"
-          autoComplete="current-password"
-          value={current}
-          onChange={setCurrent}
-          error={missing.current}
-        />
-        <PasswordField
-          label="New password"
-          autoComplete="new-password"
-          hint="At least 8 characters."
-          value={next}
-          onChange={setNext}
-          error={missing.next}
-        />
-        <div className={form.actions}>
-          <button type="submit" className={form.submit} disabled={change.isPending}>
-            Change password
-          </button>
-        </div>
-        <p role="status" className={styles.success}>
-          {change.isSuccess && 'Password changed. Any other devices were signed out.'}
-        </p>
-      </form>
-    </section>
-  );
-}
-
+/** Deleting asks once more, in place, with focus on the confirming button. */
 function DeleteAccount() {
   const navigate = useNavigate();
-  const [password, setPassword] = useState('');
-  const [missing, setMissing] = useState<string>();
+  const [confirming, setConfirming] = useState(false);
+  const start = useRef<HTMLButtonElement>(null);
+  const keeping = useRef(false);
   const remove = useDeleteAccount();
 
-  const submit = (event: SubmitEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    setMissing(password ? undefined : 'Enter your password to confirm.');
-    if (!password) return;
-    remove.mutate(password, { onSuccess: () => void navigate('/', { replace: true }) });
+  // After "Keep my account", focus goes back to the button that asked.
+  useEffect(() => {
+    if (!confirming && keeping.current) {
+      keeping.current = false;
+      start.current?.focus();
+    }
+  }, [confirming]);
+
+  const keep = () => {
+    keeping.current = true;
+    remove.reset();
+    setConfirming(false);
   };
 
   return (
     <section className={styles.dangerPanel} aria-labelledby="delete-account">
       <h2 id="delete-account">Delete account</h2>
       <p>
-        This permanently deletes your account and every chart you saved. It cannot be undone. Links
-        you shared keep working, because a chart lives in its link.
+        This permanently deletes your Iceplot account and every chart you saved. It cannot be
+        undone. Links you shared keep working, because a chart lives in its link. Your Google
+        account is not affected.
       </p>
-      <form className={form.form} onSubmit={submit} noValidate>
-        <FormAlert message={remove.isError ? errorMessage(remove.error) : null} />
-        <PasswordField
-          label="Your password"
-          autoComplete="current-password"
-          value={password}
-          onChange={setPassword}
-          error={missing}
-        />
+      <FormAlert message={remove.isError ? errorMessage(remove.error) : null} />
+      {confirming ? (
+        <div className={styles.confirm} role="group" aria-label="Delete your account?">
+          <button
+            type="button"
+            className={form.danger}
+            disabled={remove.isPending}
+            ref={(button) => button?.focus()}
+            onClick={() =>
+              remove.mutate(undefined, { onSuccess: () => void navigate('/', { replace: true }) })
+            }
+          >
+            Yes, delete my account and charts
+          </button>
+          <button type="button" className={form.secondary} onClick={keep}>
+            Keep my account
+          </button>
+        </div>
+      ) : (
         <div className={form.actions}>
-          <button type="submit" className={form.danger} disabled={remove.isPending}>
+          <button
+            ref={start}
+            type="button"
+            className={form.danger}
+            onClick={() => setConfirming(true)}
+          >
             Delete account and charts
           </button>
         </div>
-      </form>
+      )}
     </section>
   );
 }
@@ -123,17 +89,17 @@ export function AccountPage() {
       {session.data ? (
         <>
           <section className={styles.panel} aria-labelledby="signed-in">
-            <h2 id="signed-in">Signed in</h2>
+            <h2 id="signed-in">Signed in with Google</h2>
             <dl className={styles.facts}>
-              <dt>Username</dt>
-              <dd>{session.data.username}</dd>
-              <dt>Member since</dt>
-              <dd>
-                {new Date(session.data.createdAt).toLocaleDateString('en-CA', {
-                  dateStyle: 'long',
-                })}
-              </dd>
+              <dt>Name</dt>
+              <dd>{session.data.name}</dd>
+              <dt>Email</dt>
+              <dd>{session.data.email}</dd>
             </dl>
+            <p className={styles.note}>
+              Your name and email address come from your Google account and are updated each time
+              you sign in.
+            </p>
             <FormAlert message={signOut.isError ? errorMessage(signOut.error) : null} />
             <div className={form.actions}>
               <button
@@ -146,7 +112,6 @@ export function AccountPage() {
               </button>
             </div>
           </section>
-          <ChangePassword />
           <DeleteAccount />
         </>
       ) : (

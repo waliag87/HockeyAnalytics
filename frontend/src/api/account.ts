@@ -2,9 +2,11 @@
 import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
 import { ApiError, getJson, sendJson } from './client';
 
+/** The signed-in account. Everything Iceplot knows about a person comes from Google. */
 export interface User {
-  username: string;
-  createdAt: string;
+  id: number;
+  name: string;
+  email: string;
 }
 
 export type ChartKind = 'card' | 'compare' | 'scatter' | 'leaderboard' | 'builder';
@@ -25,11 +27,6 @@ export interface NewChart {
   query: string;
 }
 
-export interface Credentials {
-  username: string;
-  password: string;
-}
-
 export const sessionKey = ['session'] as const;
 export const chartsKey = ['charts'] as const;
 
@@ -41,11 +38,20 @@ export function chartPath(chart: Pick<SavedChart, 'kind' | 'query'>): string {
 
 /**
  * A `next` parameter is only followed when it is a path on this site, so a crafted
- * sign-in link can never send someone elsewhere afterwards.
+ * sign-in link can never send someone elsewhere afterwards. (The server checks the
+ * same again before it redirects.)
  */
 export function safeNext(raw: string | null, fallback = '/my-charts'): string {
-  if (!raw?.startsWith('/') || raw.startsWith('//') || raw.startsWith('/\\')) return fallback;
+  if (!raw?.startsWith('/') || raw.startsWith('//') || raw.includes('\\')) return fallback;
   return raw;
+}
+
+/**
+ * Where the "Sign in with Google" button goes: the server sends the browser on to
+ * Google, and Google back to `returnTo` once the person has signed in.
+ */
+export function googleSignInUrl(returnTo: string): string {
+  return `/api/v1/auth/google/start?return_to=${encodeURIComponent(safeNext(returnTo, '/'))}`;
 }
 
 const isUnauthorized = (error: unknown) => error instanceof ApiError && error.status === 401;
@@ -66,11 +72,6 @@ export function useSession() {
   });
 }
 
-function signedIn(client: QueryClient, user: User) {
-  client.setQueryData(sessionKey, user);
-  client.removeQueries({ queryKey: chartsKey });
-}
-
 function signedOut(client: QueryClient) {
   client.setQueryData(sessionKey, null);
   client.removeQueries({ queryKey: chartsKey });
@@ -83,23 +84,6 @@ function onAccountError(client: QueryClient) {
   };
 }
 
-export function useSignIn() {
-  const client = useQueryClient();
-  return useMutation({
-    mutationFn: (credentials: Credentials) => sendJson<User>('POST', '/v1/auth/login', credentials),
-    onSuccess: (user) => signedIn(client, user),
-  });
-}
-
-export function useCreateAccount() {
-  const client = useQueryClient();
-  return useMutation({
-    mutationFn: (credentials: Credentials) =>
-      sendJson<User>('POST', '/v1/auth/register', credentials),
-    onSuccess: (user) => signedIn(client, user),
-  });
-}
-
 export function useSignOut() {
   const client = useQueryClient();
   return useMutation({
@@ -108,19 +92,10 @@ export function useSignOut() {
   });
 }
 
-export function useChangePassword() {
-  const client = useQueryClient();
-  return useMutation({
-    mutationFn: (change: { currentPassword: string; newPassword: string }) =>
-      sendJson('PUT', '/v1/auth/password', change),
-    onError: onAccountError(client),
-  });
-}
-
 export function useDeleteAccount() {
   const client = useQueryClient();
   return useMutation({
-    mutationFn: (password: string) => sendJson('DELETE', '/v1/auth/me', { password }),
+    mutationFn: () => sendJson('DELETE', '/v1/auth/me'),
     onSuccess: () => signedOut(client),
     onError: onAccountError(client),
   });
