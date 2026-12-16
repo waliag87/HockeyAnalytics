@@ -53,7 +53,7 @@ function PersonIcon() {
   );
 }
 
-/** "Sign in", or the signed-in username linking to the account page. */
+/** "Sign in", or the signed-in person's name linking to the account page. */
 function AccountLink() {
   const { data: user, isPending } = useSession();
   if (isPending) return null;
@@ -62,10 +62,10 @@ function AccountLink() {
     <NavLink
       to="/account"
       className={() => styles.account}
-      aria-label={`${user.username}, account settings`}
+      aria-label={`${user.name}, account settings`}
     >
       <PersonIcon />
-      <span className={styles.accountName}>{user.username}</span>
+      <span className={styles.accountName}>{user.name}</span>
     </NavLink>
   ) : (
     <NavLink to="/sign-in" className={() => styles.account}>

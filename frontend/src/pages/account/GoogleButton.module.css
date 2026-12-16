@@ -1,0 +1,79 @@
+/*
+ * Google's sign-in button, per its branding guidelines
+ * (developers.google.com/identity/branding-guidelines):
+ *   light: #FFFFFF fill, 1px #747775 stroke, #1F1F1F text
+ *   dark:  #131314 fill, 1px #8E918F stroke, #E3E3E3 text
+ * Roboto Medium is Google's face for the label; the site cannot load web fonts from
+ * elsewhere, so Roboto is used when installed, then the closest system faces. The
+ * button is 44px tall rather than 40px to keep the site's touch-target size; the
+ * proportions (12px side padding, 10px between mark and label, 20px mark) are kept.
+ */
+.button {
+  --g-fill: #ffffff;
+  --g-stroke: #747775;
+  --g-text: #1f1f1f;
+  --g-hover: rgb(31 31 31 / 0.08);
+
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  min-height: var(--target);
+  padding: 0 12px;
+  border: 1px solid var(--g-stroke);
+  border-radius: 999px;
+  background: var(--g-fill);
+  color: var(--g-text);
+  font-family: Roboto, Arial, system-ui, sans-serif;
+  font-size: 14px;
+  font-weight: 500;
+  letter-spacing: 0.25px;
+  line-height: 20px;
+  text-decoration: none;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+:global(:root[data-theme='dark']) .button {
+  --g-fill: #131314;
+  --g-stroke: #8e918f;
+  --g-text: #e3e3e3;
+  --g-hover: rgb(227 227 227 / 0.08);
+}
+
+@media (prefers-color-scheme: dark) {
+  :global(:root:not([data-theme='light'])) .button {
+    --g-fill: #131314;
+    --g-stroke: #8e918f;
+    --g-text: #e3e3e3;
+    --g-hover: rgb(227 227 227 / 0.08);
+  }
+}
+
+/* Google's state layer: a faint wash of the text colour on hover. */
+.button:hover {
+  background: linear-gradient(var(--g-hover), var(--g-hover)), var(--g-fill);
+}
+
+.button:focus-visible {
+  outline: 3px solid var(--focus);
+  outline-offset: 2px;
+}
+
+.mark {
+  flex: none;
+  width: 20px;
+  height: 20px;
+}
+
+.label {
+  padding-right: 2px;
+}
+
+@media (forced-colors: active) {
+  .button {
+    border-color: LinkText;
+    color: LinkText;
+  }
+}
