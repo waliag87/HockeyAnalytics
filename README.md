@@ -13,19 +13,24 @@ link reproduces it exactly.
 With a free account (a username and a password, no email), charts can be saved to
 **My charts** and reopened later.
 
-- **Back end:** Rust (axum). It collects season data from public sources, computes
-  rates, shares and percentiles, and serves a JSON API and the built front end.
+- **Back end:** Rust (axum) and PostgreSQL. It collects data from public sources into
+  the database, computes rates, shares and percentiles, and serves a JSON API and the
+  built front end.
 - **Front end:** React 19 and TypeScript, with hand-drawn SVG charts (d3 for scales only).
 
 ## Quick start
 
-Requirements: Rust 1.85+ and Node 22+.
+Requirements: Rust 1.85+, Node 22+ and PostgreSQL 14+ (Docker Compose provides one).
 
 ```sh
-# 1. Build the server and fetch data (one file per season, written to ./data)
+# 0. Start PostgreSQL and point the server at it
+docker compose up -d db
+export DATABASE_URL=postgres://iceplot:iceplot@127.0.0.1:5432/iceplot
+
+# 1. Build the server and fetch data into the database
 cd backend
 cargo build --release
-./target/release/iceplot ingest --season 2024 --season 2025 --data-dir ../data --cache-dir ../.cache/http
+./target/release/iceplot ingest --season 2024 --season 2025 --cache-dir ../.cache/http
 
 # 2. Build the front end
 cd ../frontend
@@ -34,8 +39,12 @@ npm run build
 
 # 3. Serve both on http://127.0.0.1:8080
 cd ..
-backend/target/release/iceplot serve --data-dir data --static-dir frontend/dist
+backend/target/release/iceplot serve --static-dir frontend/dist
 ```
+
+Every command creates or updates the database schema itself (`iceplot migrate` does only
+that, for deploy pipelines). Snapshot files written by earlier versions load with
+`iceplot import data/` (the source is read from each file).
 
 The server keeps accounts in `data/accounts.sqlite3` (see `--db`). Its session cookie
 is `Secure`; browsers accept that on `http://localhost` and `http://127.0.0.1`, but if
@@ -44,21 +53,22 @@ yours drops it over plain HTTP during development, add `--insecure-cookies`.
 For front-end development, run `iceplot serve` on its own and `npm run dev` in
 `frontend/`; Vite proxies `/api` to `http://127.0.0.1:8080` (override with `ICEPLOT_API`).
 
-With Docker: `docker build -t iceplot .`, then
-`docker run -p 8080:8080 -v iceplot-data:/srv/iceplot/data iceplot`, and run
-`docker exec <container> iceplot ingest --season 2025` once to load a season.
+With Docker: `docker compose up -d` runs PostgreSQL and the app on
+`http://127.0.0.1:8080`; load a season once with
+`docker compose exec app iceplot ingest --season 2025`.
 
 ### Server options
 
 | Flag | Environment | Default | Purpose |
 | --- | --- | --- | --- |
+| `--database-url` | `DATABASE_URL` | `postgres://iceplot:iceplot@127.0.0.1:5432/iceplot` | Statistics database (every command) |
+| `--database-pool` | `ICEPLOT_DATABASE_POOL` | `16` | Most database connections to hold open |
 | `--addr` | `ICEPLOT_ADDR` | `127.0.0.1:8080` | Listen address |
-| `--data-dir` | `ICEPLOT_DATA_DIR` | `data` | Season snapshots (`2024.json`, …) |
 | `--static-dir` | `ICEPLOT_STATIC_DIR` | none | Built front end to serve |
-| `--refresh-hours` | `ICEPLOT_REFRESH_HOURS` | off | Re-ingest the newest season every N hours |
+| `--refresh-hours` | `ICEPLOT_REFRESH_HOURS` | off | Re-ingest the source's newest loaded season every N hours |
 | `--source` | `ICEPLOT_SOURCE` | `moneypuck` | `moneypuck` or `nst` (see below) |
 | `--cache-dir` | `ICEPLOT_CACHE_DIR` | none | Cache raw downloads |
-| `--db` | `ICEPLOT_DB` | `<data-dir>/accounts.sqlite3` | Accounts and saved charts (SQLite) |
+| `--db` | `ICEPLOT_DB` | `data/accounts.sqlite3` | Accounts and saved charts (SQLite) |
 | `--insecure-cookies` | `ICEPLOT_INSECURE_COOKIES` | off | Send the session cookie over plain HTTP. Development only |
 | `--trust-forwarded-for` | `ICEPLOT_TRUST_FORWARDED_FOR` | off | Rate-limit by the last `X-Forwarded-For` entry. Set only behind a reverse proxy |
 | `--client-attempts` | `ICEPLOT_CLIENT_ATTEMPTS` | `30` | Sign-in and sign-up attempts per client address per 15 minutes |
@@ -87,7 +97,7 @@ iceplot nst-pages --season 2024
 # 2. Open each URL in your browser and save it ("Web page, HTML only") into one folder
 
 # 3. Build the season from those files; NST itself is never contacted
-iceplot ingest --season 2024 --nst-pages ~/Downloads/nst-2024 --data-dir data
+iceplot ingest --season 2024 --nst-pages ~/Downloads/nst-2024
 ```
 
 Standings and team names still come from the NHL API. `iceplot ingest --source nst`
@@ -169,6 +179,32 @@ duplicate. An account holds up to 500 charts.
 There is no email address, so there is no password reset: an account whose password is
 forgotten cannot be recovered.
 
+## Storage
+
+Statistics live in PostgreSQL (`backend/crates/iceplot-db`), as raw counts so every rate
+and percentile is computed the same way whatever the source:
+
+- **Two grains.** Season totals, and game logs (one row per player, game and game
+  state). When a source has game logs, its season totals are rolled up from them in the
+  same transaction, so the two never disagree, and charts can cover any span of dates.
+- **One source per row.** MoneyPuck, Natural Stat Trick and any later source each keep
+  their own rows; a chart reads exactly one. Sources are ranked, and the best-ranked
+  source with data for a season is the default.
+- **Atomic, audited loads.** Each load replaces one source's season (or a batch of
+  games) in a single transaction and is recorded in `ingest_runs`; a failed load is
+  recorded with its error and changes nothing. The newest successful run is the data
+  version: the server caches what it reads by version and checks it every two seconds,
+  so new data appears without a restart and `ETag`s change exactly when data does.
+- **Coverage.** A `coverage` table records what each source has for each season (grain,
+  game states, row counts, first and last game date); the catalogue is built from it.
+- **People and teams.** A player's name and position follow their latest season; team
+  names and standings come from the NHL when a load includes them and are never erased
+  by one that does not.
+
+Migrations are plain SQL in `crates/iceplot-db/migrations`, embedded in the binary and
+checksummed, so an edited migration is refused rather than silently skipped. Connections
+are unencrypted, so keep PostgreSQL on the same host or a private network.
+
 ## API
 
 The data endpoints are `GET`, return JSON, send `ETag` and `Cache-Control` (and answer
@@ -176,12 +212,17 @@ The data endpoints are `GET`, return JSON, send `ETag` and `Cache-Control` (and 
 
 | Endpoint | Parameters |
 | --- | --- |
-| `/api/health` | none |
+| `/api/health` | none (`503` while the database is unreachable) |
 | `/api/v1/catalog` | none: seasons, game states, metric definitions, teams |
 | `/api/v1/skaters` | `season`, `situation` (`5v5`, `all`, `5v4`, `4v5`), `metrics` (comma list, at most 16), `position` (`all`, `F`, `D`, `C`, `L`, `R`), `teams`, `min_toi`, `sort`, `order`, `limit` (at most 2000) |
 | `/api/v1/skaters/cards` | `season`, `situation`, `ids` (1–4 player ids), `metrics`, `min_toi` |
 | `/api/v1/skaters/search` | `season`, `q`, `limit` |
 | `/api/v1/teams` | `season`, `situation`, `metrics` |
+
+Every data endpoint also takes `source` (`moneypuck`, `nst`; the best-ranked source with
+data by default), `game_type` (`regular`, the default, or `playoffs`) and, for sources
+with game logs, `from` and `to` (`YYYY-MM-DD`) to cover only games in that span. The
+catalogue lists each season's sources and their first and last game dates.
 
 Account endpoints use the session cookie and JSON bodies:
 
@@ -228,7 +269,9 @@ The studio targets WCAG 2.2 AA:
 cd backend
 cargo fmt --all --check
 cargo clippy --all-targets -- -D warnings   # pedantic lints, no unsafe, no unwrap outside tests
-cargo test                                  # unit, property and HTTP integration tests
+# Database tests make their own databases on a PostgreSQL server (docker compose up -d db)
+export ICEPLOT_TEST_DATABASE_URL=postgres://iceplot:iceplot@127.0.0.1:5432/postgres
+cargo test                                  # unit, property, storage and HTTP integration tests
 
 # Front end
 cd frontend
@@ -237,14 +280,15 @@ npm run typecheck     # strict TypeScript, including exactOptionalPropertyTypes
 npm run test:coverage # Vitest + Testing Library + MSW + axe
 npm run build
 
-# End to end: the release server, the built front end and the data in ../data
+# End to end: the release server, the built front end and the database in DATABASE_URL
 npm run e2e
 ```
 
 `npm run e2e` starts `../backend/target/release/iceplot` itself (override with
-`ICEPLOT_BIN`, `E2E_DATA_DIR`, `E2E_PORT` and `E2E_DB`), with a fresh accounts database
+`ICEPLOT_BIN`, `E2E_PORT` and `E2E_DB`), with a fresh accounts database
 in the system temporary folder for each run. CI (`.github/workflows/ci.yml`) runs all of
-the above, ingesting one season with a weekly download cache, and checks that the Docker
+the above against a PostgreSQL service, ingesting one season with a weekly download
+cache, and checks that the Docker
 image builds.
 
 ### Layout
@@ -253,7 +297,8 @@ image builds.
 backend/
   crates/iceplot-core      domain types, metric definitions, percentiles, queries (no I/O)
   crates/iceplot-sources   polite HTTP client; MoneyPuck, NHL and Natural Stat Trick readers; saved-page import
-  crates/iceplot-server    axum API, accounts (SQLite), snapshot store, ingest and refresh, the `iceplot` CLI
+  crates/iceplot-db        PostgreSQL schema, migrations, atomic loads and snapshot reads
+  crates/iceplot-server    axum API, statistics cache, accounts (SQLite), ingest and refresh, the `iceplot` CLI
 frontend/
   src/api                  typed API client and TanStack Query hooks
   src/builder              chart builder: URL spec, formulas, chart models, the five chart types

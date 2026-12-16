@@ -26,11 +26,12 @@ COPY --from=api /app/backend/target/release/iceplot /usr/local/bin/iceplot
 COPY --from=web /app/frontend/dist /srv/iceplot/web
 USER iceplot
 WORKDIR /srv/iceplot
+# Statistics live in PostgreSQL: set DATABASE_URL. The data volume holds accounts.
 ENV ICEPLOT_ADDR=0.0.0.0:8080 \
-    ICEPLOT_DATA_DIR=/srv/iceplot/data \
+    ICEPLOT_DB=/srv/iceplot/data/accounts.sqlite3 \
     ICEPLOT_STATIC_DIR=/srv/iceplot/web \
     ICEPLOT_CACHE_DIR=/srv/iceplot/cache
 VOLUME ["/srv/iceplot/data", "/srv/iceplot/cache"]
 EXPOSE 8080
-# Orchestrators should probe GET /api/health.
+# Orchestrators should probe GET /api/health (it fails while the database is down).
 CMD ["iceplot", "serve"]

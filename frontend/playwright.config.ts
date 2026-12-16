@@ -4,11 +4,11 @@ import { defineConfig, devices } from '@playwright/test';
 
 /**
  * End-to-end tests run the real stack: the release `iceplot` binary serving the built
- * front end (`npm run build`) and the season snapshots in ../data.
+ * front end (`npm run build`) and the statistics in the PostgreSQL database named by
+ * DATABASE_URL (load a season first with `iceplot ingest` or `iceplot import`).
  */
 const PORT = Number(process.env.E2E_PORT ?? 4173);
 const BIN = process.env.ICEPLOT_BIN ?? '../backend/target/release/iceplot';
-const DATA = process.env.E2E_DATA_DIR ?? '../data';
 // A fresh accounts database per run, so tests never meet accounts from earlier runs.
 const DB = process.env.E2E_DB ?? join(tmpdir(), `iceplot-e2e-${String(Date.now())}.sqlite3`);
 
@@ -30,7 +30,7 @@ export default defineConfig({
     { name: 'mobile', use: { ...devices['Pixel 7'] } },
   ],
   webServer: {
-    command: `${BIN} serve --addr 127.0.0.1:${PORT} --data-dir ${DATA} --static-dir dist --db ${DB} --client-attempts 1000`,
+    command: `${BIN} serve --addr 127.0.0.1:${PORT} --static-dir dist --db ${DB} --client-attempts 1000`,
     url: `http://127.0.0.1:${PORT}/api/health`,
     reuseExistingServer: !process.env.CI,
     timeout: 30_000,
