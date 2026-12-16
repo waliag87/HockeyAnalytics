@@ -65,9 +65,6 @@ enum Command {
         source: SourceKind,
         #[arg(long, env = "ICEPLOT_CACHE_DIR")]
         cache_dir: Option<PathBuf>,
-        /// SQLite database for accounts and saved charts.
-        #[arg(long, env = "ICEPLOT_DB", default_value = "data/accounts.sqlite3")]
-        db: PathBuf,
         /// Send the session and sign-in cookies over plain HTTP too. Only for local
         /// development without HTTPS; never in production.
         #[arg(long, env = "ICEPLOT_INSECURE_COOKIES")]
@@ -246,13 +243,13 @@ async fn main() -> anyhow::Result<()> {
             refresh_hours,
             source,
             cache_dir,
-            db,
             insecure_cookies,
             trust_forwarded_for,
             client_attempts,
             google,
         } => {
-            let stats = Stats::new(open_db(&cli.database_url, cli.database_pool).await?);
+            let database = open_db(&cli.database_url, cli.database_pool).await?;
+            let stats = Stats::new(database.clone());
             if let Some(hours) = refresh_hours {
                 schedule_refresh(&stats, source, hours, cache_dir).await?;
             }
@@ -266,15 +263,10 @@ async fn main() -> anyhow::Result<()> {
                     "session cookies will be sent over plain HTTP; use this only for local development"
                 );
             }
-            if let Some(dir) = db.parent().filter(|d| !d.as_os_str().is_empty()) {
-                std::fs::create_dir_all(dir)
-                    .with_context(|| format!("creating {}", dir.display()))?;
-            }
             let google = google
                 .into_google()
                 .context("configuring Sign in with Google")?;
-            let accounts = Accounts::open(&db, config)
-                .with_context(|| format!("opening the accounts database {}", db.display()))?;
+            let accounts = Accounts::new(database, config);
             let mut auth = AuthState {
                 trust_forwarded_for,
                 ..AuthState::new(accounts, cookie).with_client_attempts(client_attempts)

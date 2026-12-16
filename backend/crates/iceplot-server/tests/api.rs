@@ -176,7 +176,7 @@ async fn app_with(snapshots: &[SeasonSnapshot], config: &AppConfig) -> Fixture {
             .await
             .unwrap();
     }
-    let accounts = Accounts::open_in_memory(AccountsConfig::default()).unwrap();
+    let accounts = Accounts::new(test.db.clone(), AccountsConfig::default());
     let cookie = CookiePolicy {
         secure: true,
         max_age: std::time::Duration::from_secs(60),
@@ -786,7 +786,7 @@ async fn new_loads_show_up_with_a_new_etag() {
         .write_season("moneypuck", GameType::Regular, &season_snapshot(2023))
         .await
         .unwrap();
-    let accounts = Accounts::open_in_memory(AccountsConfig::default()).unwrap();
+    let accounts = Accounts::new(test.db.clone(), AccountsConfig::default());
     let stats = Stats::new(test.db.clone()).with_recheck(std::time::Duration::from_secs(3600));
     let app = router(
         AppState {
@@ -820,10 +820,11 @@ async fn new_loads_show_up_with_a_new_etag() {
 
 #[tokio::test]
 async fn health_fails_when_the_database_is_unreachable() {
-    let accounts = Accounts::open_in_memory(AccountsConfig::default()).unwrap();
+    let db = Db::connect("postgres://nobody@127.0.0.1:1/none", 1).unwrap();
+    let accounts = Accounts::new(db.clone(), AccountsConfig::default());
     let app = router(
         AppState {
-            stats: Stats::new(Db::connect("postgres://nobody@127.0.0.1:1/none", 1).unwrap()),
+            stats: Stats::new(db),
             auth: AuthState::new(
                 accounts,
                 CookiePolicy {

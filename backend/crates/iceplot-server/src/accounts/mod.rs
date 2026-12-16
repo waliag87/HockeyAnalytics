@@ -1,4 +1,5 @@
-//! User accounts, sign-in sessions and saved charts, kept in SQLite.
+//! User accounts, sign-in sessions and saved charts, kept in PostgreSQL (the tables
+//! are created by `iceplot_db`'s migrations).
 //!
 //! * Accounts come from Google: one per Google subject id (`sub`), holding only that
 //!   id, the email address, the display name and when the account was created. There
@@ -11,16 +12,15 @@
 //!   exactly like one that does not exist.
 
 mod limiter;
-mod schema;
 pub mod validate;
 
 use std::fmt;
-use std::path::Path;
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::Arc;
 use std::time::Duration;
 
 use chrono::{DateTime, Utc};
-use rusqlite::{Connection, OptionalExtension, params};
+use iceplot_db::tokio_postgres::Row;
+use iceplot_db::{Db, DbError};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use thiserror::Error;
@@ -41,11 +41,15 @@ pub enum AccountsError {
     )]
     ChartLimit,
     #[error("database error: {0}")]
-    Database(#[from] rusqlite::Error),
+    Database(#[from] DbError),
     #[error("randomness unavailable: {0}")]
     Random(String),
-    #[error("background task failed: {0}")]
-    Task(String),
+}
+
+impl From<iceplot_db::tokio_postgres::Error> for AccountsError {
+    fn from(error: iceplot_db::tokio_postgres::Error) -> Self {
+        Self::Database(error.into())
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -230,7 +234,7 @@ pub enum Saved {
 }
 
 struct Inner {
-    conn: Mutex<Connection>,
+    db: Db,
     config: AccountsConfig,
 }
 
@@ -247,75 +251,37 @@ impl fmt::Debug for Accounts {
     }
 }
 
-fn now() -> i64 {
-    Utc::now().timestamp()
+/// Seconds, as PostgreSQL multiplies them into an interval.
+fn seconds(duration: Duration) -> f64 {
+    duration.as_secs_f64()
 }
 
-fn time(seconds: i64) -> DateTime<Utc> {
-    DateTime::from_timestamp(seconds, 0).unwrap_or_default()
-}
+const USER_COLUMNS: &str = "u.id, u.name, u.email, u.created_at";
+const CHART_COLUMNS: &str = "id, kind, title, query, created_at, updated_at";
 
-fn seconds(duration: Duration) -> i64 {
-    i64::try_from(duration.as_secs()).unwrap_or(i64::MAX)
-}
-
-fn user_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<User> {
-    Ok(User {
-        id: r.get(0)?,
-        name: r.get(1)?,
-        email: r.get(2)?,
-        created_at: time(r.get(3)?),
-    })
+fn user_row(r: &Row) -> User {
+    User {
+        id: r.get(0),
+        name: r.get(1),
+        email: r.get(2),
+        created_at: r.get(3),
+    }
 }
 
 impl Accounts {
-    /// Opens (creating if needed) the database at `path` and brings its schema up to date.
-    pub fn open(path: &Path, config: AccountsConfig) -> Result<Self, AccountsError> {
-        if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
-            std::fs::create_dir_all(parent).map_err(|e| {
-                AccountsError::Invalid(format!("cannot create {}: {e}", parent.display()))
-            })?;
+    /// Accounts in `db`, whose schema must be migrated (`Db::migrate`).
+    pub fn new(db: Db, config: AccountsConfig) -> Self {
+        Self {
+            inner: Arc::new(Inner { db, config }),
         }
-        let conn = Connection::open(path)?;
-        conn.pragma_update(None, "journal_mode", "WAL")?;
-        conn.pragma_update(None, "synchronous", "NORMAL")?;
-        Self::from_connection(conn, config)
-    }
-
-    /// A private database that disappears with the value. For tests and demos.
-    pub fn open_in_memory(config: AccountsConfig) -> Result<Self, AccountsError> {
-        Self::from_connection(Connection::open_in_memory()?, config)
-    }
-
-    fn from_connection(
-        mut conn: Connection,
-        config: AccountsConfig,
-    ) -> Result<Self, AccountsError> {
-        conn.pragma_update(None, "foreign_keys", true)?;
-        conn.busy_timeout(Duration::from_secs(5))?;
-        schema::migrate(&mut conn)?;
-        Ok(Self {
-            inner: Arc::new(Inner {
-                conn: Mutex::new(conn),
-                config,
-            }),
-        })
     }
 
     pub fn config(&self) -> &AccountsConfig {
         &self.inner.config
     }
 
-    /// Runs `work` with the connection on a blocking thread.
-    async fn db<T, F>(&self, work: F) -> Result<T, AccountsError>
-    where
-        T: Send + 'static,
-        F: FnOnce(&mut Connection) -> Result<T, AccountsError> + Send + 'static,
-    {
-        let inner = Arc::clone(&self.inner);
-        tokio::task::spawn_blocking(move || work(&mut lock(&inner.conn)))
-            .await
-            .map_err(|e| AccountsError::Task(e.to_string()))?
+    async fn client(&self) -> Result<iceplot_db::Client, AccountsError> {
+        Ok(self.inner.db.client().await?)
     }
 
     /// Remembers a sign-in attempt under its `state` until it is taken or expires.
@@ -327,23 +293,28 @@ impl Accounts {
     ) -> Result<(), AccountsError> {
         let state_hash = sha256(state);
         let ttl = seconds(self.inner.config.sign_in_ttl);
-        self.db(move |conn| {
-            let now = now();
-            conn.execute("DELETE FROM sign_in_attempts WHERE expires_at <= ?1", [now])?;
-            conn.execute(
-                "INSERT INTO sign_in_attempts (state_hash, nonce, code_verifier, return_to, expires_at) \
-                 VALUES (?1, ?2, ?3, ?4, ?5)",
-                params![
-                    state_hash,
-                    attempt.nonce,
-                    attempt.code_verifier,
-                    attempt.return_to,
-                    now.saturating_add(ttl)
+        let client = self.client().await?;
+        client
+            .execute(
+                "DELETE FROM sign_in_attempts WHERE expires_at <= now()",
+                &[],
+            )
+            .await?;
+        client
+            .execute(
+                "INSERT INTO sign_in_attempts (state_hash, nonce, code_verifier, return_to, expires_at)
+                 VALUES ($1::bytea, $2::text, $3::text, $4::text,
+                         now() + $5::float8 * interval '1 second')",
+                &[
+                    &state_hash,
+                    &attempt.nonce,
+                    &attempt.code_verifier,
+                    &attempt.return_to,
+                    &ttl,
                 ],
-            )?;
-            Ok(())
-        })
-        .await
+            )
+            .await?;
+        Ok(())
     }
 
     /// Removes and returns the attempt saved under `state`, if it exists and has not
@@ -354,27 +325,22 @@ impl Accounts {
         state: &str,
     ) -> Result<Option<SignInAttempt>, AccountsError> {
         let state_hash = sha256(state);
-        self.db(move |conn| {
-            let found = conn
-                .query_row(
-                    "DELETE FROM sign_in_attempts WHERE state_hash = ?1 \
-                     RETURNING nonce, code_verifier, return_to, expires_at",
-                    [state_hash],
-                    |r| {
-                        Ok((
-                            SignInAttempt {
-                                nonce: r.get(0)?,
-                                code_verifier: r.get(1)?,
-                                return_to: r.get(2)?,
-                            },
-                            r.get::<_, i64>(3)?,
-                        ))
-                    },
-                )
-                .optional()?;
-            Ok(found.and_then(|(attempt, expires_at)| (expires_at > now()).then_some(attempt)))
-        })
-        .await
+        let found = self
+            .client()
+            .await?
+            .query_opt(
+                "DELETE FROM sign_in_attempts WHERE state_hash = $1::bytea
+                 RETURNING nonce, code_verifier, return_to, expires_at > now()",
+                &[&state_hash],
+            )
+            .await?;
+        Ok(found
+            .filter(|r| r.get::<_, bool>(3))
+            .map(|r| SignInAttempt {
+                nonce: r.get(0),
+                code_verifier: r.get(1),
+                return_to: r.get(2),
+            }))
     }
 
     /// Finds or creates the account for a verified Google identity, refreshes its email
@@ -401,94 +367,91 @@ impl Accounts {
         let token = SessionToken::generate()?;
         let digest = token.digest();
         let ttl = seconds(self.inner.config.session_ttl);
-        let (user, arrival) = self
-            .db(move |conn| {
-                let tx = conn.transaction()?;
-                let now = now();
-                let existing: Option<i64> = tx
-                    .query_row(
-                        "SELECT id FROM users WHERE google_sub = ?1",
-                        [&subject],
-                        |r| r.get(0),
-                    )
-                    .optional()?;
-                let arrival = if let Some(id) = existing {
-                    tx.execute(
-                        "UPDATE users SET email = ?1, name = ?2 WHERE id = ?3",
-                        params![email, name, id],
-                    )?;
-                    Arrival::Returning
-                } else {
-                    tx.execute(
-                        "INSERT INTO users (google_sub, email, name, created_at) VALUES (?1, ?2, ?3, ?4)",
-                        params![subject, email, name, now],
-                    )?;
-                    Arrival::New
-                };
-                let user = tx.query_row(
-                    "SELECT id, name, email, created_at FROM users WHERE google_sub = ?1",
-                    [&subject],
-                    user_row,
-                )?;
-                tx.execute("DELETE FROM sessions WHERE expires_at <= ?1", [now])?;
-                tx.execute(
-                    "INSERT INTO sessions (token_hash, user_id, created_at, expires_at) VALUES (?1, ?2, ?3, ?4)",
-                    params![digest, user.id, now, now.saturating_add(ttl)],
-                )?;
-                tx.commit()?;
-                Ok((user, arrival))
-            })
+
+        let mut client = self.client().await?;
+        let tx = client.transaction().await?;
+        // `xmax = 0` holds for a row this statement inserted, not for one it updated.
+        let row = tx
+            .query_one(
+                &format!(
+                    "INSERT INTO users AS u (google_sub, email, name) VALUES ($1::text, $2::text, $3::text)
+                     ON CONFLICT (google_sub) DO UPDATE SET email = EXCLUDED.email, name = EXCLUDED.name
+                     RETURNING {USER_COLUMNS}, (u.xmax = 0) AS inserted"
+                ),
+                &[&subject, &email, &name],
+            )
             .await?;
+        let user = user_row(&row);
+        let arrival = if row.get::<_, bool>(4) {
+            Arrival::New
+        } else {
+            Arrival::Returning
+        };
+        tx.execute("DELETE FROM sessions WHERE expires_at <= now()", &[])
+            .await?;
+        tx.execute(
+            "INSERT INTO sessions (token_hash, user_id, expires_at)
+             VALUES ($1::bytea, $2::int8, now() + $3::float8 * interval '1 second')",
+            &[&digest, &user.id, &ttl],
+        )
+        .await?;
+        tx.commit().await?;
         Ok((user, arrival, token))
     }
 
     /// The account a session token belongs to, if the session is live.
     pub async fn session_user(&self, token: &SessionToken) -> Result<Option<User>, AccountsError> {
         let digest = token.digest();
-        self.db(move |conn| {
-            Ok(conn
-                .query_row(
-                    "SELECT u.id, u.name, u.email, u.created_at FROM sessions s JOIN users u ON u.id = s.user_id \
-                     WHERE s.token_hash = ?1 AND s.expires_at > ?2",
-                    params![digest, now()],
-                    user_row,
-                )
-                .optional()?)
-        })
-        .await
+        let row = self
+            .client()
+            .await?
+            .query_opt(
+                &format!(
+                    "SELECT {USER_COLUMNS} FROM sessions s JOIN users u ON u.id = s.user_id
+                     WHERE s.token_hash = $1::bytea AND s.expires_at > now()"
+                ),
+                &[&digest],
+            )
+            .await?;
+        Ok(row.as_ref().map(user_row))
     }
 
     pub async fn logout(&self, token: &SessionToken) -> Result<(), AccountsError> {
         let digest = token.digest();
-        self.db(move |conn| {
-            conn.execute("DELETE FROM sessions WHERE token_hash = ?1", [digest])?;
-            Ok(())
-        })
-        .await
+        self.client()
+            .await?
+            .execute(
+                "DELETE FROM sessions WHERE token_hash = $1::bytea",
+                &[&digest],
+            )
+            .await?;
+        Ok(())
     }
 
     /// Deletes the account with all its sessions and saved charts.
     pub async fn delete_account(&self, user: &User) -> Result<(), AccountsError> {
-        let user_id = user.id;
-        self.db(move |conn| {
-            conn.execute("DELETE FROM users WHERE id = ?1", [user_id])?;
-            Ok(())
-        })
-        .await
+        self.client()
+            .await?
+            .execute("DELETE FROM users WHERE id = $1::int8", &[&user.id])
+            .await?;
+        Ok(())
     }
 
     /// The account's charts, most recently saved first.
     pub async fn charts(&self, user: &User) -> Result<Vec<SavedChart>, AccountsError> {
-        let user_id = user.id;
-        self.db(move |conn| {
-            let mut statement = conn.prepare_cached(
-                "SELECT id, kind, title, query, created_at, updated_at FROM charts \
-                 WHERE user_id = ?1 ORDER BY updated_at DESC, id DESC",
-            )?;
-            let rows = statement.query_map([user_id], chart_row)?;
-            Ok(rows.collect::<Result<Vec<_>, _>>()?)
-        })
-        .await
+        self.client()
+            .await?
+            .query(
+                &format!(
+                    "SELECT {CHART_COLUMNS} FROM charts WHERE user_id = $1::int8
+                     ORDER BY updated_at DESC, id DESC"
+                ),
+                &[&user.id],
+            )
+            .await?
+            .iter()
+            .map(chart_row)
+            .collect()
     }
 
     /// Saves a chart. Saving the same studio settings again renames and refreshes the
@@ -499,46 +462,55 @@ impl Accounts {
         chart: NewChart,
     ) -> Result<(SavedChart, Saved), AccountsError> {
         let title = validate::title(&chart.title).map_err(AccountsError::Invalid)?;
-        let query = validate::query(&chart.query)
-            .map_err(AccountsError::Invalid)?
-            .to_owned();
-        let (user_id, kind) = (user.id, chart.kind);
-        self.db(move |conn| {
-            let tx = conn.transaction()?;
-            let now = now();
-            let existing: Option<i64> = tx
-                .query_row(
-                    "SELECT id FROM charts WHERE user_id = ?1 AND kind = ?2 AND query = ?3",
-                    params![user_id, kind.as_str(), query],
-                    |r| r.get(0),
+        let query = validate::query(&chart.query).map_err(AccountsError::Invalid)?;
+        let kind = chart.kind.as_str();
+
+        let mut client = self.client().await?;
+        let tx = client.transaction().await?;
+        // Serializes one account's saves, so two at once cannot both pass the cap.
+        tx.execute(
+            "SELECT 1 FROM users WHERE id = $1::int8 FOR UPDATE",
+            &[&user.id],
+        )
+        .await?;
+        let updated = tx
+            .query_opt(
+                &format!(
+                    "UPDATE charts SET title = $4::text, updated_at = now()
+                     WHERE user_id = $1::int8 AND kind = $2::text AND query = $3::text
+                     RETURNING {CHART_COLUMNS}"
+                ),
+                &[&user.id, &kind, &query, &title],
+            )
+            .await?;
+        let (row, outcome) = if let Some(row) = updated {
+            (row, Saved::Updated)
+        } else {
+            let count: i64 = tx
+                .query_one(
+                    "SELECT count(*) FROM charts WHERE user_id = $1::int8",
+                    &[&user.id],
                 )
-                .optional()?;
-            let (id, outcome) = if let Some(id) = existing {
-                tx.execute(
-                    "UPDATE charts SET title = ?1, updated_at = ?2 WHERE id = ?3",
-                    params![title, now, id],
-                )?;
-                (id, Saved::Updated)
-            } else {
-                let count: i64 = tx.query_row("SELECT count(*) FROM charts WHERE user_id = ?1", [user_id], |r| r.get(0))?;
-                if usize::try_from(count).unwrap_or(usize::MAX) >= MAX_CHARTS {
-                    return Err(AccountsError::ChartLimit);
-                }
-                tx.execute(
-                    "INSERT INTO charts (user_id, kind, title, query, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?5)",
-                    params![user_id, kind.as_str(), title, query, now],
-                )?;
-                (tx.last_insert_rowid(), Saved::Created)
-            };
-            let chart = tx.query_row(
-                "SELECT id, kind, title, query, created_at, updated_at FROM charts WHERE id = ?1",
-                [id],
-                chart_row,
-            )?;
-            tx.commit()?;
-            Ok((chart, outcome))
-        })
-        .await
+                .await?
+                .get(0);
+            if usize::try_from(count).unwrap_or(usize::MAX) >= MAX_CHARTS {
+                return Err(AccountsError::ChartLimit);
+            }
+            let row = tx
+                .query_one(
+                    &format!(
+                        "INSERT INTO charts (user_id, kind, title, query)
+                         VALUES ($1::int8, $2::text, $4::text, $3::text)
+                         RETURNING {CHART_COLUMNS}"
+                    ),
+                    &[&user.id, &kind, &query, &title],
+                )
+                .await?;
+            (row, Saved::Created)
+        };
+        let chart = chart_row(&row)?;
+        tx.commit().await?;
+        Ok((chart, outcome))
     }
 
     pub async fn rename_chart(
@@ -548,62 +520,49 @@ impl Accounts {
         title: &str,
     ) -> Result<SavedChart, AccountsError> {
         let title = validate::title(title).map_err(AccountsError::Invalid)?;
-        let user_id = user.id;
-        self.db(move |conn| {
-            let changed = conn.execute(
-                "UPDATE charts SET title = ?1, updated_at = ?2 WHERE id = ?3 AND user_id = ?4",
-                params![title, now(), id, user_id],
-            )?;
-            if changed == 0 {
-                return Err(AccountsError::ChartNotFound);
-            }
-            Ok(conn.query_row(
-                "SELECT id, kind, title, query, created_at, updated_at FROM charts WHERE id = ?1",
-                [id],
-                chart_row,
-            )?)
-        })
-        .await
+        let row = self
+            .client()
+            .await?
+            .query_opt(
+                &format!(
+                    "UPDATE charts SET title = $1::text, updated_at = now()
+                     WHERE id = $2::int8 AND user_id = $3::int8
+                     RETURNING {CHART_COLUMNS}"
+                ),
+                &[&title, &id, &user.id],
+            )
+            .await?
+            .ok_or(AccountsError::ChartNotFound)?;
+        chart_row(&row)
     }
 
     pub async fn delete_chart(&self, user: &User, id: i64) -> Result<(), AccountsError> {
-        let user_id = user.id;
-        self.db(move |conn| {
-            let deleted = conn.execute(
-                "DELETE FROM charts WHERE id = ?1 AND user_id = ?2",
-                params![id, user_id],
-            )?;
-            if deleted == 0 {
-                return Err(AccountsError::ChartNotFound);
-            }
-            Ok(())
-        })
-        .await
+        let deleted = self
+            .client()
+            .await?
+            .execute(
+                "DELETE FROM charts WHERE id = $1::int8 AND user_id = $2::int8",
+                &[&id, &user.id],
+            )
+            .await?;
+        if deleted == 0 {
+            return Err(AccountsError::ChartNotFound);
+        }
+        Ok(())
     }
 }
 
-/// A poisoned lock only means another request panicked mid-query; SQLite rolled that
-/// statement back, so the connection is still sound to use.
-fn lock(conn: &Mutex<Connection>) -> MutexGuard<'_, Connection> {
-    conn.lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-}
-
-fn chart_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<SavedChart> {
-    let kind: String = r.get(1)?;
+fn chart_row(r: &Row) -> Result<SavedChart, AccountsError> {
+    let kind: &str = r.get(1);
     Ok(SavedChart {
-        id: r.get(0)?,
-        kind: ChartKind::parse(&kind).ok_or_else(|| {
-            rusqlite::Error::FromSqlConversionFailure(
-                1,
-                rusqlite::types::Type::Text,
-                format!("unknown chart kind `{kind}`").into(),
-            )
+        id: r.get(0),
+        kind: ChartKind::parse(kind).ok_or_else(|| {
+            AccountsError::Database(DbError::Corrupt(format!("unknown chart kind `{kind}`")))
         })?,
-        title: r.get(2)?,
-        query: r.get(3)?,
-        created_at: time(r.get(4)?),
-        updated_at: time(r.get(5)?),
+        title: r.get(2),
+        query: r.get(3),
+        created_at: r.get(4),
+        updated_at: r.get(5),
     })
 }
 

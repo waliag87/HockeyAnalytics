@@ -5,6 +5,7 @@
 mod support;
 
 use axum::http::{Method, StatusCode, header};
+use iceplot_db::testing::TestDb;
 use pretty_assertions::assert_eq;
 use serde_json::json;
 use support::{
@@ -14,15 +15,15 @@ use support::{
 use wiremock::matchers::{method, path};
 use wiremock::{Mock, ResponseTemplate};
 
-async fn setup() -> (FakeGoogle, axum::Router) {
+async fn setup() -> (FakeGoogle, axum::Router, TestDb) {
     let google = FakeGoogle::start(&[&KEYS[0]]).await;
-    let (app, _) = app_with_google(&google, 1000);
-    (google, app)
+    let (app, _, db) = app_with_google(&google, 1000).await;
+    (google, app, db)
 }
 
 #[tokio::test]
 async fn start_sends_the_browser_to_google_with_pkce_and_binds_the_attempt() {
-    let (_google, app) = setup().await;
+    let (_google, app, _db) = setup().await;
     let started = start(&app, Some("/make?chart=bar")).await;
     let location = started.reply.location();
     assert!(
@@ -63,7 +64,7 @@ async fn start_sends_the_browser_to_google_with_pkce_and_binds_the_attempt() {
 
 #[tokio::test]
 async fn signs_in_a_new_account_and_returns_to_the_page_that_asked() {
-    let (google, app) = setup().await;
+    let (google, app, _db) = setup().await;
     let reply = sign_in_with(
         &app,
         &google,
@@ -110,7 +111,7 @@ async fn signs_in_a_new_account_and_returns_to_the_page_that_asked() {
 
 #[tokio::test]
 async fn a_returning_account_is_found_by_subject_and_its_profile_refreshed() {
-    let (google, app) = setup().await;
+    let (google, app, _db) = setup().await;
     let first = sign_in(&app, &google, "1001").await;
     let before = call(Method::GET, "/api/v1/auth/me")
         .cookie(&first)
@@ -153,7 +154,7 @@ async fn a_returning_account_is_found_by_subject_and_its_profile_refreshed() {
 
 #[tokio::test]
 async fn signing_in_again_replaces_the_browsers_old_session() {
-    let (google, app) = setup().await;
+    let (google, app, _db) = setup().await;
     let old = sign_in(&app, &google, "1001").await;
     let started = start(&app, None).await;
     let token = KEYS[0].sign(&claims("2002", started.nonce()));
@@ -186,7 +187,7 @@ async fn signing_in_again_replaces_the_browsers_old_session() {
 
 #[tokio::test]
 async fn saved_charts_work_after_signing_in() {
-    let (google, app) = setup().await;
+    let (google, app, _db) = setup().await;
     let session = sign_in(&app, &google, "1001").await;
     let saved = call(Method::POST, "/api/v1/charts")
         .cookie(&session)
@@ -206,7 +207,7 @@ async fn saved_charts_work_after_signing_in() {
 
 #[tokio::test]
 async fn accepts_both_forms_of_googles_issuer() {
-    let (google, app) = setup().await;
+    let (google, app, _db) = setup().await;
     for issuer in ["accounts.google.com", "https://accounts.google.com"] {
         let reply = sign_in_with(&app, &google, None, &KEYS[0], |nonce| {
             let mut c = claims("1001", nonce);
@@ -220,7 +221,7 @@ async fn accepts_both_forms_of_googles_issuer() {
 
 #[tokio::test]
 async fn a_callback_cannot_be_replayed() {
-    let (google, app) = setup().await;
+    let (google, app, _db) = setup().await;
     let started = start(&app, None).await;
     let token = KEYS[0].sign(&claims("1001", started.nonce()));
     let code = google.issue_code(started.code_challenge(), token).await;
@@ -232,7 +233,7 @@ async fn a_callback_cannot_be_replayed() {
 
 #[tokio::test]
 async fn refuses_a_state_this_server_never_issued() {
-    let (google, app) = setup().await;
+    let (google, app, _db) = setup().await;
     let forged = "f".repeat(64);
     let reply = call(
         Method::GET,
@@ -250,7 +251,7 @@ async fn refuses_a_state_this_server_never_issued() {
 
 #[tokio::test]
 async fn refuses_a_callback_without_the_browsers_attempt_cookie() {
-    let (google, app) = setup().await;
+    let (google, app, _db) = setup().await;
     let started = start(&app, None).await;
     let token = KEYS[0].sign(&claims("1001", started.nonce()));
     let code = google.issue_code(started.code_challenge(), token).await;
@@ -265,7 +266,7 @@ async fn refuses_a_callback_without_the_browsers_attempt_cookie() {
 #[tokio::test]
 async fn refuses_a_callback_started_in_another_browser() {
     // Login CSRF: someone starts signing in, then gets a victim's browser to finish it.
-    let (google, app) = setup().await;
+    let (google, app, _db) = setup().await;
     let attacker = start(&app, None).await;
     let victim = start(&app, None).await;
     let token = KEYS[0].sign(&claims("evil", attacker.nonce()));
@@ -284,7 +285,7 @@ async fn refuses_a_callback_started_in_another_browser() {
 
 /// Signs in with claims changed by `change`, expecting the sign-in to fail.
 async fn refused(change: impl FnOnce(&mut serde_json::Value)) {
-    let (google, app) = setup().await;
+    let (google, app, _db) = setup().await;
     let reply = sign_in_with(&app, &google, Some("/my-charts"), &KEYS[0], |nonce| {
         let mut c = claims("1001", nonce);
         change(&mut c);
@@ -347,7 +348,7 @@ async fn refuses_a_token_without_a_subject() {
 
 #[tokio::test]
 async fn refetches_signing_keys_for_an_unknown_key_id_and_caches_them() {
-    let (google, app) = setup().await;
+    let (google, app, _db) = setup().await;
     sign_in(&app, &google, "1001").await;
     assert_eq!(google.key_fetches().await, 1);
     sign_in(&app, &google, "1001").await;
@@ -362,7 +363,7 @@ async fn refetches_signing_keys_for_an_unknown_key_id_and_caches_them() {
 
 #[tokio::test]
 async fn refuses_tokens_signed_by_keys_google_does_not_publish() {
-    let (google, app) = setup().await;
+    let (google, app, _db) = setup().await;
     // An unpublished key, even after looking again.
     let reply = sign_in_with(&app, &google, None, &KEYS[1], |n| claims("1001", n)).await;
     assert_bounced(&reply, "failed");
@@ -375,7 +376,7 @@ async fn refuses_tokens_signed_by_keys_google_does_not_publish() {
 
 #[tokio::test]
 async fn refuses_an_exchange_google_refuses() {
-    let (_google, app) = setup().await;
+    let (_google, app, _db) = setup().await;
     // No code was issued, so the fake Google answers `invalid_grant`.
     let started = start(&app, Some("/account")).await;
     let reply = come_back(&app, &started, "never-issued").await;
@@ -384,7 +385,7 @@ async fn refuses_an_exchange_google_refuses() {
 
 #[tokio::test]
 async fn reports_google_being_unreachable() {
-    let (google, app) = setup().await;
+    let (google, app, _db) = setup().await;
     Mock::given(method("POST"))
         .and(path("/token"))
         .respond_with(ResponseTemplate::new(503))
@@ -396,7 +397,7 @@ async fn reports_google_being_unreachable() {
 
 #[tokio::test]
 async fn returns_to_the_sign_in_page_when_the_person_cancels() {
-    let (google, app) = setup().await;
+    let (google, app, _db) = setup().await;
     let started = start(&app, Some("/make?chart=scatter")).await;
     let uri = format!(
         "/api/v1/auth/google/callback?error=access_denied&state={}",
@@ -433,7 +434,7 @@ async fn returns_to_the_sign_in_page_when_the_person_cancels() {
 
 #[tokio::test]
 async fn never_returns_to_another_site() {
-    let (google, app) = setup().await;
+    let (google, app, _db) = setup().await;
     for target in [
         "//evil.example/steal",
         "/\\evil.example",
@@ -467,7 +468,7 @@ async fn never_returns_to_another_site() {
 
 #[tokio::test]
 async fn the_callback_from_google_passes_the_cross_site_check_but_writes_do_not() {
-    let (google, app) = setup().await;
+    let (google, app, _db) = setup().await;
     // `come_back` sends `Sec-Fetch-Site: cross-site`, as a redirect from Google does.
     let session = sign_in(&app, &google, "1001").await;
     let forged = call(Method::DELETE, "/api/v1/auth/me")
@@ -488,7 +489,7 @@ async fn the_callback_from_google_passes_the_cross_site_check_but_writes_do_not(
 #[tokio::test]
 async fn limits_sign_in_attempts_per_address() {
     let google = FakeGoogle::start(&[&KEYS[0]]).await;
-    let (app, _) = app_with_google(&google, 2);
+    let (app, _, _db) = app_with_google(&google, 2).await;
     start(&app, None).await;
     start(&app, None).await;
     let limited = call(Method::GET, "/api/v1/auth/google/start?return_to=/account")
@@ -506,7 +507,7 @@ async fn limits_sign_in_attempts_per_address() {
 
 #[tokio::test]
 async fn api_clients_get_problem_documents_instead_of_redirects() {
-    let (_google, app) = setup().await;
+    let (_google, app, _db) = setup().await;
     let reply = call(Method::GET, "/api/v1/auth/google/callback?state=x&code=y")
         .send(&app)
         .await;
@@ -519,7 +520,7 @@ async fn api_clients_get_problem_documents_instead_of_redirects() {
 
 #[tokio::test]
 async fn without_google_configured_sign_in_is_unavailable_but_the_rest_works() {
-    let (app, accounts) = app();
+    let (app, accounts, _db) = app().await;
     for uri in [
         "/api/v1/auth/google/start?return_to=/my-charts",
         "/api/v1/auth/google/callback?state=a&code=b",

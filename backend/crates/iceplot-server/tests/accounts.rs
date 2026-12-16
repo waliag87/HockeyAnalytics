@@ -12,7 +12,7 @@ use support::{SESSION as COOKIE, app, call, session_for};
 
 #[tokio::test]
 async fn me_shows_the_signed_in_account_and_nothing_more() {
-    let (app, accounts) = app();
+    let (app, accounts, _db) = app().await;
     let session = session_for(&accounts, "1001").await;
     let me = call(Method::GET, "/api/v1/auth/me")
         .cookie(&session)
@@ -29,7 +29,7 @@ async fn me_shows_the_signed_in_account_and_nothing_more() {
 
 #[tokio::test]
 async fn signs_out() {
-    let (app, accounts) = app();
+    let (app, accounts, _db) = app().await;
     let session = session_for(&accounts, "1001").await;
     let logout = call(Method::POST, "/api/v1/auth/logout")
         .cookie(&session)
@@ -56,7 +56,7 @@ async fn signs_out() {
 
 #[tokio::test]
 async fn the_password_routes_are_gone() {
-    let (app, accounts) = app();
+    let (app, accounts, _db) = app().await;
     let session = session_for(&accounts, "1001").await;
     let body = json!({ "username": "sam", "password": "goals are good" });
     for (verb, uri) in [
@@ -81,7 +81,7 @@ async fn the_password_routes_are_gone() {
 
 #[tokio::test]
 async fn requires_json_bodies() {
-    let (app, accounts) = app();
+    let (app, accounts, _db) = app().await;
     let session = session_for(&accounts, "1001").await;
     let form = call(Method::POST, "/api/v1/charts")
         .cookie(&session)
@@ -97,7 +97,7 @@ async fn requires_json_bodies() {
 
 #[tokio::test]
 async fn refuses_cross_site_writes() {
-    let (app, accounts) = app();
+    let (app, accounts, _db) = app().await;
     let session = session_for(&accounts, "1001").await;
     let forged = call(Method::POST, "/api/v1/charts")
         .cookie(&session)
@@ -125,7 +125,7 @@ async fn refuses_cross_site_writes() {
 
 #[tokio::test]
 async fn account_routes_offer_no_cross_origin_access() {
-    let (app, _) = app();
+    let (app, _, _db) = app().await;
     let preflight = call(Method::OPTIONS, "/api/v1/charts")
         .header("origin", "https://evil.example")
         .header("access-control-request-method", "POST")
@@ -147,7 +147,7 @@ async fn account_routes_offer_no_cross_origin_access() {
 
 #[tokio::test]
 async fn saves_lists_renames_and_deletes_charts() {
-    let (app, accounts) = app();
+    let (app, accounts, _db) = app().await;
     let session = session_for(&accounts, "1001").await;
     let chart = json!({ "kind": "scatter", "title": "Shooters", "query": "x=ixg&y=goals" });
 
@@ -205,7 +205,7 @@ async fn saves_lists_renames_and_deletes_charts() {
 
 #[tokio::test]
 async fn rejects_unknown_chart_kinds_and_bad_settings() {
-    let (app, accounts) = app();
+    let (app, accounts, _db) = app().await;
     let session = session_for(&accounts, "1001").await;
     for body in [
         json!({ "kind": "pie", "title": "Nope", "query": "" }),
@@ -223,7 +223,7 @@ async fn rejects_unknown_chart_kinds_and_bad_settings() {
 
 #[tokio::test]
 async fn charts_need_a_session_and_stay_private() {
-    let (app, accounts) = app();
+    let (app, accounts, _db) = app().await;
     let anonymous = call(Method::GET, "/api/v1/charts").send(&app).await;
     assert_eq!(anonymous.status, StatusCode::UNAUTHORIZED);
     let forged = call(Method::GET, "/api/v1/charts")
@@ -264,7 +264,7 @@ async fn charts_need_a_session_and_stay_private() {
 
 #[tokio::test]
 async fn deletes_the_account_with_its_charts_and_sessions() {
-    let (app, accounts) = app();
+    let (app, accounts, _db) = app().await;
     let session = session_for(&accounts, "1001").await;
     let elsewhere = session_for(&accounts, "1001").await;
     call(Method::POST, "/api/v1/charts")
@@ -304,7 +304,7 @@ async fn deletes_the_account_with_its_charts_and_sessions() {
 
 #[tokio::test]
 async fn rejects_oversized_bodies() {
-    let (app, accounts) = app();
+    let (app, accounts, _db) = app().await;
     let session = session_for(&accounts, "1001").await;
     let reply = call(Method::POST, "/api/v1/charts")
         .cookie(&session)

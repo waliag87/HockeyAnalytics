@@ -20,18 +20,17 @@ RUN apt-get update \
  && apt-get install -y --no-install-recommends ca-certificates \
  && rm -rf /var/lib/apt/lists/* \
  && useradd --system --uid 10001 --home /srv/iceplot iceplot \
- && mkdir -p /srv/iceplot/data /srv/iceplot/cache \
+ && mkdir -p /srv/iceplot/cache \
  && chown -R iceplot /srv/iceplot
 COPY --from=api /app/backend/target/release/iceplot /usr/local/bin/iceplot
 COPY --from=web /app/frontend/dist /srv/iceplot/web
 USER iceplot
 WORKDIR /srv/iceplot
-# Statistics live in PostgreSQL: set DATABASE_URL. The data volume holds accounts.
+# Statistics and accounts live in PostgreSQL: set DATABASE_URL.
 ENV ICEPLOT_ADDR=0.0.0.0:8080 \
-    ICEPLOT_DB=/srv/iceplot/data/accounts.sqlite3 \
     ICEPLOT_STATIC_DIR=/srv/iceplot/web \
     ICEPLOT_CACHE_DIR=/srv/iceplot/cache
-VOLUME ["/srv/iceplot/data", "/srv/iceplot/cache"]
+VOLUME ["/srv/iceplot/cache"]
 EXPOSE 8080
 # Orchestrators should probe GET /api/health (it fails while the database is down).
 CMD ["iceplot", "serve"]

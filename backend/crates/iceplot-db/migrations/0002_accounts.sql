@@ -19,7 +19,7 @@ CREATE TABLE sessions (
     user_id     bigint      NOT NULL REFERENCES users (id) ON DELETE CASCADE,
     created_at  timestamptz NOT NULL DEFAULT now(),
     expires_at  timestamptz NOT NULL,
-    CHECK (expires_at > created_at)
+    CHECK (expires_at >= created_at)
 );
 CREATE INDEX sessions_by_user ON sessions (user_id);
 CREATE INDEX sessions_by_expiry ON sessions (expires_at);

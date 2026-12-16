@@ -6,7 +6,7 @@
 //! load by any process shows up everywhere within moments. See [`stats`].
 //!
 //! Accounts are the one stateful part: people sign in with Google and keep a list of
-//! saved charts (each one a studio and its query string) in SQLite. See [`accounts`],
+//! saved charts (each one a studio and its query string) in PostgreSQL. See [`accounts`],
 //! [`google`] and [`session`].
 
 #![cfg_attr(test, allow(clippy::float_cmp))]

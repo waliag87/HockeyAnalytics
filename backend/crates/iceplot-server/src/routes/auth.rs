@@ -46,9 +46,7 @@ impl From<AccountsError> for ApiError {
             AccountsError::Invalid(_) => Self::BadRequest(error.to_string()),
             AccountsError::ChartLimit => Self::Conflict(error.to_string()),
             AccountsError::ChartNotFound => Self::NotFound(error.to_string()),
-            AccountsError::Database(_) | AccountsError::Random(_) | AccountsError::Task(_) => {
-                internal(&error)
-            }
+            AccountsError::Database(_) | AccountsError::Random(_) => internal(&error),
         }
     }
 }

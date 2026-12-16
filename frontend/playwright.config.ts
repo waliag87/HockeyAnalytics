@@ -1,5 +1,3 @@
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
 import { defineConfig, devices } from '@playwright/test';
 
 /**
@@ -20,8 +18,6 @@ const OIDC_BROWSER_URL = `http://localhost:${String(OIDC_PORT)}`;
 const OIDC_SERVER_URL = `http://127.0.0.1:${String(OIDC_PORT)}`;
 const CLIENT_SECRET = 'e2e-client-secret';
 const BIN = process.env.ICEPLOT_BIN ?? '../backend/target/release/iceplot';
-// A fresh accounts database per run, so tests never meet accounts from earlier runs.
-const DB = process.env.E2E_DB ?? join(tmpdir(), `iceplot-e2e-${String(Date.now())}.sqlite3`);
 
 export default defineConfig({
   testDir: 'tests/e2e',
@@ -53,7 +49,7 @@ export default defineConfig({
       timeout: 15_000,
     },
     {
-      command: `${BIN} serve --addr 127.0.0.1:${String(PORT)} --static-dir dist --db ${DB} --client-attempts 1000`,
+      command: `${BIN} serve --addr 127.0.0.1:${String(PORT)} --static-dir dist --client-attempts 1000`,
       url: `http://127.0.0.1:${String(PORT)}/api/health`,
       env: {
         ICEPLOT_GOOGLE_CLIENT_ID: 'e2e-client.apps.googleusercontent.com',

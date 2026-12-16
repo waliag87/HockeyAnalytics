@@ -1,9 +1,31 @@
 #![allow(clippy::unwrap_used)]
 
+use iceplot_db::testing::TestDb;
+
 use super::*;
 
-fn accounts() -> Accounts {
-    Accounts::open_in_memory(AccountsConfig::default()).unwrap()
+/// Accounts in a disposable database, which lives as long as the second value.
+async fn with_config(config: AccountsConfig) -> (Accounts, TestDb) {
+    let test = TestDb::new().await;
+    (Accounts::new(test.db.clone(), config), test)
+}
+
+async fn accounts() -> (Accounts, TestDb) {
+    with_config(AccountsConfig::default()).await
+}
+
+/// A direct connection, for checking what is stored.
+async fn client(accounts: &Accounts) -> iceplot_db::Client {
+    accounts.inner.db.client().await.unwrap()
+}
+
+async fn count(accounts: &Accounts, sql: &str) -> i64 {
+    client(accounts)
+        .await
+        .query_one(sql, &[])
+        .await
+        .unwrap()
+        .get(0)
 }
 
 fn chart(kind: ChartKind, title: &str, query: &str) -> NewChart {
@@ -45,7 +67,7 @@ fn attempt(return_to: &str) -> SignInAttempt {
 
 #[tokio::test]
 async fn creates_an_account_once_per_google_subject_and_signs_in_and_out() {
-    let accounts = accounts();
+    let (accounts, _db) = accounts().await;
     let (user, arrival, token) = accounts
         .sign_in_with_google(google("1001", "sam@example.com", "  Sam   Reinhart "))
         .await
@@ -75,7 +97,7 @@ async fn creates_an_account_once_per_google_subject_and_signs_in_and_out() {
 
 #[tokio::test]
 async fn matches_accounts_by_subject_never_by_email() {
-    let accounts = accounts();
+    let (accounts, _db) = accounts().await;
     let (first, _) = sign_in(&accounts, "1001").await;
     // A new address and name on the same Google account update the profile.
     let (renamed, arrival, _) = accounts
@@ -99,14 +121,14 @@ async fn matches_accounts_by_subject_never_by_email() {
 
 #[tokio::test]
 async fn stores_only_what_it_needs_and_only_hashes_of_tokens() {
-    let accounts = accounts();
+    let (accounts, _db) = accounts().await;
     let (_, token) = sign_in(&accounts, "1001").await;
-    let conn = lock(&accounts.inner.conn);
-    let row: (String, String, String) = conn
-        .query_row("SELECT google_sub, email, name FROM users", [], |r| {
-            Ok((r.get(0)?, r.get(1)?, r.get(2)?))
-        })
+    let client = client(&accounts).await;
+    let user = client
+        .query_one("SELECT google_sub, email, name FROM users", &[])
+        .await
         .unwrap();
+    let row: (String, String, String) = (user.get(0), user.get(1), user.get(2));
     assert_eq!(
         row,
         (
@@ -115,16 +137,18 @@ async fn stores_only_what_it_needs_and_only_hashes_of_tokens() {
             "Sam Reinhart".into()
         )
     );
-    let stored: Vec<u8> = conn
-        .query_row("SELECT token_hash FROM sessions", [], |r| r.get(0))
-        .unwrap();
+    let stored: Vec<u8> = client
+        .query_one("SELECT token_hash FROM sessions", &[])
+        .await
+        .unwrap()
+        .get(0);
     assert_eq!(stored, token.digest());
     assert_ne!(stored, token.as_str().as_bytes());
 }
 
 #[tokio::test]
 async fn falls_back_to_the_email_address_for_a_missing_name() {
-    let accounts = accounts();
+    let (accounts, _db) = accounts().await;
     let (user, _, _) = accounts
         .sign_in_with_google(google("1001", "sam@example.com", " \n "))
         .await
@@ -134,7 +158,7 @@ async fn falls_back_to_the_email_address_for_a_missing_name() {
 
 #[tokio::test]
 async fn refuses_unusable_identities() {
-    let accounts = accounts();
+    let (accounts, _db) = accounts().await;
     for identity in [
         google("", "sam@example.com", "Sam"),
         google("has space", "sam@example.com", "Sam"),
@@ -153,18 +177,18 @@ async fn refuses_unusable_identities() {
 
 #[tokio::test]
 async fn sessions_expire() {
-    let accounts = Accounts::open_in_memory(AccountsConfig {
+    let (accounts, _db) = with_config(AccountsConfig {
         session_ttl: Duration::ZERO,
         ..AccountsConfig::default()
     })
-    .unwrap();
+    .await;
     let (_, token) = sign_in(&accounts, "1001").await;
     assert_eq!(accounts.session_user(&token).await.unwrap(), None);
 }
 
 #[tokio::test]
 async fn sign_in_attempts_are_used_once() {
-    let accounts = accounts();
+    let (accounts, _db) = accounts().await;
     accounts
         .save_sign_in_attempt("state-a", attempt("/make?chart=bar"))
         .await
@@ -186,19 +210,22 @@ async fn sign_in_attempts_are_used_once() {
         .save_sign_in_attempt("state-c", attempt("/"))
         .await
         .unwrap();
-    let stored: Vec<u8> = lock(&accounts.inner.conn)
-        .query_row("SELECT state_hash FROM sign_in_attempts", [], |r| r.get(0))
-        .unwrap();
+    let stored: Vec<u8> = client(&accounts)
+        .await
+        .query_one("SELECT state_hash FROM sign_in_attempts", &[])
+        .await
+        .unwrap()
+        .get(0);
     assert_eq!(stored, sha256("state-c"));
 }
 
 #[tokio::test]
 async fn sign_in_attempts_expire_and_are_swept() {
-    let accounts = Accounts::open_in_memory(AccountsConfig {
+    let (accounts, _db) = with_config(AccountsConfig {
         sign_in_ttl: Duration::ZERO,
         ..AccountsConfig::default()
     })
-    .unwrap();
+    .await;
     accounts
         .save_sign_in_attempt("old", attempt("/"))
         .await
@@ -212,9 +239,7 @@ async fn sign_in_attempts_expire_and_are_swept() {
         .save_sign_in_attempt("newest", attempt("/"))
         .await
         .unwrap();
-    let left: i64 = lock(&accounts.inner.conn)
-        .query_row("SELECT count(*) FROM sign_in_attempts", [], |r| r.get(0))
-        .unwrap();
+    let left = count(&accounts, "SELECT count(*) FROM sign_in_attempts").await;
     assert_eq!(left, 1);
 }
 
@@ -230,7 +255,7 @@ fn attempts_keep_their_secrets_out_of_logs() {
 
 #[tokio::test]
 async fn deleting_an_account_removes_everything() {
-    let accounts = accounts();
+    let (accounts, _db) = accounts().await;
     let (user, token) = sign_in(&accounts, "1001").await;
     accounts
         .save_chart(&user, chart(ChartKind::Card, "Mine", "player=1"))
@@ -239,14 +264,12 @@ async fn deleting_an_account_removes_everything() {
     accounts.delete_account(&user).await.unwrap();
 
     assert_eq!(accounts.session_user(&token).await.unwrap(), None);
-    let left: i64 = lock(&accounts.inner.conn)
-        .query_row(
-            "SELECT (SELECT count(*) FROM charts) + (SELECT count(*) FROM sessions) \
-             + (SELECT count(*) FROM users)",
-            [],
-            |r| r.get(0),
-        )
-        .unwrap();
+    let left = count(
+        &accounts,
+        "SELECT (SELECT count(*) FROM charts) + (SELECT count(*) FROM sessions) \
+         + (SELECT count(*) FROM users)",
+    )
+    .await;
     assert_eq!(left, 0);
     // Signing in again starts a fresh, empty account.
     let (fresh, _) = sign_in(&accounts, "1001").await;
@@ -256,7 +279,7 @@ async fn deleting_an_account_removes_everything() {
 
 #[tokio::test]
 async fn saves_lists_renames_and_deletes_charts() {
-    let accounts = accounts();
+    let (accounts, _db) = accounts().await;
     let (user, _) = sign_in(&accounts, "1001").await;
     let (first, outcome) = accounts
         .save_chart(
@@ -298,7 +321,7 @@ async fn saves_lists_renames_and_deletes_charts() {
 
 #[tokio::test]
 async fn saving_the_same_settings_again_updates_instead_of_duplicating() {
-    let accounts = accounts();
+    let (accounts, _db) = accounts().await;
     let (user, _) = sign_in(&accounts, "1001").await;
     let (a, _) = accounts
         .save_chart(&user, chart(ChartKind::Card, "One", "player=1"))
@@ -320,7 +343,7 @@ async fn saving_the_same_settings_again_updates_instead_of_duplicating() {
 
 #[tokio::test]
 async fn charts_are_private_to_their_owner() {
-    let accounts = accounts();
+    let (accounts, _db) = accounts().await;
     let (owner, _) = sign_in(&accounts, "1001").await;
     let (other, _) = sign_in(&accounts, "2002").await;
     let (saved, _) = accounts
@@ -342,18 +365,17 @@ async fn charts_are_private_to_their_owner() {
 
 #[tokio::test]
 async fn caps_the_number_of_charts() {
-    let accounts = accounts();
+    let (accounts, _db) = accounts().await;
     let (user, _) = sign_in(&accounts, "1001").await;
-    {
-        let conn = lock(&accounts.inner.conn);
-        for i in 0..MAX_CHARTS {
-            conn.execute(
-                "INSERT INTO charts (user_id, kind, title, query, created_at, updated_at) VALUES (?1, 'card', 't', ?2, 0, 0)",
-                params![user.id, format!("player={i}")],
-            )
-            .unwrap();
-        }
-    }
+    client(&accounts)
+        .await
+        .execute(
+            "INSERT INTO charts (user_id, kind, title, query)
+             SELECT $1::int8, 'card', 't', 'player=' || i FROM generate_series(0, $2::int4 - 1) i",
+            &[&user.id, &i32::try_from(MAX_CHARTS).unwrap()],
+        )
+        .await
+        .unwrap();
     assert!(matches!(
         accounts
             .save_chart(&user, chart(ChartKind::Card, "One more", "player=x"))
@@ -371,7 +393,7 @@ async fn caps_the_number_of_charts() {
 
 #[tokio::test]
 async fn rejects_invalid_chart_fields() {
-    let accounts = accounts();
+    let (accounts, _db) = accounts().await;
     let (user, _) = sign_in(&accounts, "1001").await;
     assert!(matches!(
         accounts
@@ -399,20 +421,11 @@ fn tokens_are_random_well_formed_and_redacted() {
     }
 }
 
-#[test]
-fn persists_across_reopening_a_file() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("nested/accounts.sqlite3");
-    let config = AccountsConfig::default();
-    let runtime = tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-        .unwrap();
-    runtime.block_on(async {
-        let first = Accounts::open(&path, config.clone()).unwrap();
-        let (user, token) = sign_in(&first, "1001").await;
-        drop(first);
-        let second = Accounts::open(&path, config).unwrap();
-        assert_eq!(second.session_user(&token).await.unwrap(), Some(user));
-    });
+#[tokio::test]
+async fn sessions_outlive_the_server_that_started_them() {
+    let (first, test) = accounts().await;
+    let (user, token) = sign_in(&first, "1001").await;
+    drop(first);
+    let second = Accounts::new(test.db.clone(), AccountsConfig::default());
+    assert_eq!(second.session_user(&token).await.unwrap(), Some(user));
 }

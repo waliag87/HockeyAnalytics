@@ -19,7 +19,7 @@ use axum::http::{HeaderMap, Method, Request, StatusCode, header};
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use http_body_util::BodyExt;
-use iceplot_db::Db;
+use iceplot_db::testing::TestDb;
 use iceplot_server::accounts::{Accounts, AccountsConfig, GoogleIdentity};
 use iceplot_server::google::{Endpoints, Google, GoogleConfig, pkce_challenge};
 use iceplot_server::session::{AuthState, CookiePolicy};
@@ -47,33 +47,39 @@ fn cookie_policy() -> CookiePolicy {
     }
 }
 
-fn build(auth: AuthState) -> axum::Router {
+fn build(auth: AuthState, test: &TestDb) -> axum::Router {
     router(
         AppState {
-            // Account routes never touch statistics; this pool never connects.
-            stats: Stats::new(Db::connect("postgres://unused@127.0.0.1:1/unused", 1).unwrap()),
+            stats: Stats::new(test.db.clone()),
             auth,
         },
         &AppConfig::default(),
     )
 }
 
-/// An app without Google configured, and its accounts database for seeding sessions.
-pub fn app() -> (axum::Router, Accounts) {
-    let accounts = Accounts::open_in_memory(AccountsConfig::default()).unwrap();
+/// An app without Google configured, its accounts for seeding sessions, and the
+/// disposable database behind both, which must outlive them.
+pub async fn app() -> (axum::Router, Accounts, TestDb) {
+    let test = TestDb::new().await;
+    let accounts = Accounts::new(test.db.clone(), AccountsConfig::default());
     (
-        build(AuthState::new(accounts.clone(), cookie_policy())),
+        build(AuthState::new(accounts.clone(), cookie_policy()), &test),
         accounts,
+        test,
     )
 }
 
 /// An app that signs in through `google`, allowing `attempts` sign-ins per address.
-pub fn app_with_google(google: &FakeGoogle, attempts: u32) -> (axum::Router, Accounts) {
-    let accounts = Accounts::open_in_memory(AccountsConfig::default()).unwrap();
+pub async fn app_with_google(
+    google: &FakeGoogle,
+    attempts: u32,
+) -> (axum::Router, Accounts, TestDb) {
+    let test = TestDb::new().await;
+    let accounts = Accounts::new(test.db.clone(), AccountsConfig::default());
     let auth = AuthState::new(accounts.clone(), cookie_policy())
         .with_google(google.client())
         .with_client_attempts(attempts);
-    (build(auth), accounts)
+    (build(auth, &test), accounts, test)
 }
 
 /// Signs `subject` in directly through the database, returning the session cookie.

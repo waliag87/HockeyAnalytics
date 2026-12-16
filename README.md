@@ -46,7 +46,7 @@ Every command creates or updates the database schema itself (`iceplot migrate` d
 that, for deploy pipelines). Snapshot files written by earlier versions load with
 `iceplot import data/` (the source is read from each file).
 
-The server keeps accounts in `data/accounts.sqlite3` (see `--db`). Signing in needs a
+Accounts and saved charts live in the same database. Signing in needs a
 Google OAuth client (see [Sign in with Google](#sign-in-with-google)); without one the
 site works as before, minus saving charts. Its cookies are `Secure`; browsers accept
 that on `http://localhost` and `http://127.0.0.1`, but if yours drops them over plain
@@ -63,14 +63,13 @@ With Docker: `docker compose up -d` runs PostgreSQL and the app on
 
 | Flag | Environment | Default | Purpose |
 | --- | --- | --- | --- |
-| `--database-url` | `DATABASE_URL` | `postgres://iceplot:iceplot@127.0.0.1:5432/iceplot` | Statistics database (every command) |
+| `--database-url` | `DATABASE_URL` | `postgres://iceplot:iceplot@127.0.0.1:5432/iceplot` | Statistics and accounts (every command) |
 | `--database-pool` | `ICEPLOT_DATABASE_POOL` | `16` | Most database connections to hold open |
 | `--addr` | `ICEPLOT_ADDR` | `127.0.0.1:8080` | Listen address |
 | `--static-dir` | `ICEPLOT_STATIC_DIR` | none | Built front end to serve |
 | `--refresh-hours` | `ICEPLOT_REFRESH_HOURS` | off | Re-ingest the source's newest loaded season every N hours |
 | `--source` | `ICEPLOT_SOURCE` | `moneypuck` | `moneypuck` or `nst` (see below) |
 | `--cache-dir` | `ICEPLOT_CACHE_DIR` | none | Cache raw downloads |
-| `--db` | `ICEPLOT_DB` | `data/accounts.sqlite3` | Accounts and saved charts (SQLite) |
 | `--google-client-id` | `ICEPLOT_GOOGLE_CLIENT_ID` | none | Google OAuth client id. Sign-in is off until this, the secret and the public URL are set |
 | `--google-client-secret` | `ICEPLOT_GOOGLE_CLIENT_SECRET` | none | Google OAuth client secret (prefer the environment variable) |
 | `--public-url` | `ICEPLOT_PUBLIC_URL` | none | Where people reach the site, e.g. `https://iceplot.example`; Google returns them to `<public URL>/api/v1/auth/google/callback` |
@@ -349,8 +348,8 @@ npm run e2e
 ```
 
 `npm run e2e` starts `../backend/target/release/iceplot` itself (override with
-`ICEPLOT_BIN`, `E2E_PORT` and `E2E_DB`), with a fresh accounts database
-in the system temporary folder for each run. Sign-in goes through a stand-in for Google
+`ICEPLOT_BIN` and `E2E_PORT`). Each test signs in as a new, unique Google account, so
+runs never meet each other's accounts. Sign-in goes through a stand-in for Google
 (`tests/e2e/oidc-provider.ts`, on `E2E_OIDC_PORT`, default 4179), which the server is
 pointed at with test-only overrides (`ICEPLOT_GOOGLE_AUTH_URL`, `ICEPLOT_GOOGLE_TOKEN_URL`,
 `ICEPLOT_GOOGLE_JWKS_URL` and `ICEPLOT_GOOGLE_ISSUER`; never set them in production), so
@@ -364,8 +363,8 @@ image builds.
 backend/
   crates/iceplot-core      domain types, metric definitions, percentiles, queries (no I/O)
   crates/iceplot-sources   polite HTTP client; MoneyPuck, NHL and Natural Stat Trick readers; saved-page import
-  crates/iceplot-db        PostgreSQL schema, migrations, atomic loads and snapshot reads
-  crates/iceplot-server    axum API, statistics cache, Sign in with Google, accounts (SQLite), ingest and refresh, the `iceplot` CLI
+  crates/iceplot-db        PostgreSQL schema (statistics and accounts), migrations, atomic loads and snapshot reads
+  crates/iceplot-server    axum API, statistics cache, Sign in with Google, accounts, ingest and refresh, the `iceplot` CLI
 frontend/
   src/api                  typed API client and TanStack Query hooks
   src/builder              chart builder: URL spec, formulas, chart models, the five chart types
