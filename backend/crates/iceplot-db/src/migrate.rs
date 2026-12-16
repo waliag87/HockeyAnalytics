@@ -17,11 +17,18 @@ pub struct Migration {
 }
 
 /// Every migration, oldest first. Append; never edit or reorder.
-pub const MIGRATIONS: &[Migration] = &[Migration {
-    version: 1,
-    name: "stats",
-    sql: include_str!("../migrations/0001_stats.sql"),
-}];
+pub const MIGRATIONS: &[Migration] = &[
+    Migration {
+        version: 1,
+        name: "stats",
+        sql: include_str!("../migrations/0001_stats.sql"),
+    },
+    Migration {
+        version: 2,
+        name: "accounts",
+        sql: include_str!("../migrations/0002_accounts.sql"),
+    },
+];
 
 /// Arbitrary, fixed key for `pg_advisory_lock`: "iceplot" in ASCII.
 const LOCK_KEY: i64 = 0x0069_6365_706c_6f74;

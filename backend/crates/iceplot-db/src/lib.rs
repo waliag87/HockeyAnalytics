@@ -33,6 +33,8 @@ use tokio_postgres::NoTls;
 pub use error::DbError;
 pub use iceplot_core::SeasonSnapshot;
 pub use migrate::{MIGRATIONS, Migration, fingerprint};
+/// The driver, for modules that query their own tables through [`Db::client`].
+pub use tokio_postgres;
 pub use write::{Decision, Game, GameLogs, SkaterGame, TeamGame, WriteReport};
 
 /// A pool of connections to the Iceplot database. Cheap to clone.
@@ -95,7 +97,16 @@ impl Db {
         self.pool.get().await?.simple_query("SELECT 1").await?;
         Ok(())
     }
+
+    /// A pooled connection, for modules that keep their own tables in this database
+    /// (accounts). It returns to the pool when dropped.
+    pub async fn client(&self) -> Result<Client, DbError> {
+        Ok(self.pool.get().await?)
+    }
 }
+
+/// A pooled connection: dereferences to [`tokio_postgres::Client`].
+pub type Client = deadpool_postgres::Object;
 
 /// A source of statistics, such as MoneyPuck.
 #[derive(Debug, Clone, PartialEq, Eq)]
