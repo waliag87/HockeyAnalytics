@@ -74,6 +74,26 @@ impl ApiError {
     }
 }
 
+/// Storage failures: the cause is logged, and clients learn only whether to retry.
+impl From<iceplot_db::DbError> for ApiError {
+    fn from(error: iceplot_db::DbError) -> Self {
+        use iceplot_db::DbError;
+        match error {
+            DbError::NoGameLogs { .. } => Self::NotFound(error.to_string()),
+            DbError::Pool(_) => {
+                tracing::error!(%error, "statistics database unavailable");
+                Self::Unavailable(
+                    "The statistics database is unavailable. Try again shortly.".into(),
+                )
+            }
+            _ => {
+                tracing::error!(%error, "statistics database error");
+                Self::Internal
+            }
+        }
+    }
+}
+
 impl From<DomainError> for ApiError {
     fn from(error: DomainError) -> Self {
         Self::BadRequest(error.to_string())

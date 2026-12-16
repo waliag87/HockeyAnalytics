@@ -7,9 +7,10 @@ use chrono::{DateTime, Utc};
 use iceplot_core::analytics::Summary;
 use iceplot_core::query::{CardEntry, SkaterCard};
 use iceplot_core::{
-    MetricDef, PlayerInfo, Polarity, Season, SeasonSnapshot, Situation, SourceAttribution,
-    TeamInfo, Unit,
+    DateRange, MetricDef, PlayerInfo, Polarity, Season, SeasonSnapshot, Situation,
+    SourceAttribution, TeamInfo, Unit,
 };
+use iceplot_db::{Coverage, Source};
 use serde::Serialize;
 
 /// Rounds for transport: values to 4 decimals, percentiles to 1.
@@ -23,6 +24,8 @@ pub struct Health {
     pub status: &'static str,
     pub seasons: usize,
     pub updated_at: Option<DateTime<Utc>>,
+    /// Identifies the loaded data; it changes whenever a load succeeds.
+    pub data_version: i64,
 }
 
 #[derive(Debug, Serialize)]
@@ -51,6 +54,20 @@ pub struct SeasonDto {
     /// A sensible default ice-time minimum (minutes) per situation: a quarter of the
     /// heaviest workload, rounded to 10. Scales with how far the season has progressed.
     pub suggested_min_toi: BTreeMap<Situation, f64>,
+    /// The source these figures come from: the best-ranked one with data.
+    pub source: String,
+    /// Every source with data for the season, best-ranked first. Pass one as
+    /// `source` to read it instead.
+    pub available_sources: Vec<SourceOptionDto>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct SourceOptionDto {
+    pub id: String,
+    pub name: String,
+    /// First and last game dates, when the source has game logs (so `from` and `to`
+    /// work); absent for season totals only.
+    pub game_dates: Option<DateRange>,
 }
 
 /// A quarter of the largest ice time in the situation, rounded to the nearest 10 minutes.
@@ -62,8 +79,10 @@ pub fn suggested_min_toi(snapshot: &SeasonSnapshot, situation: Situation) -> f64
     (max * 0.25 / 10.0).round() * 10.0
 }
 
-impl From<&SeasonSnapshot> for SeasonDto {
-    fn from(s: &SeasonSnapshot) -> Self {
+impl SeasonDto {
+    /// Describes `s`, read from the first of `available` (what each source has for
+    /// the season, best-ranked first).
+    pub fn new(s: &SeasonSnapshot, available: &[&Coverage], sources: &[Source]) -> Self {
         let mut ids: Vec<_> = s.skaters.iter().map(|r| r.player.id).collect();
         ids.sort_unstable();
         ids.dedup();
@@ -78,6 +97,21 @@ impl From<&SeasonSnapshot> for SeasonDto {
                 .situations()
                 .into_iter()
                 .map(|sit| (sit, suggested_min_toi(s, sit)))
+                .collect(),
+            source: available
+                .first()
+                .map(|c| c.source.clone())
+                .unwrap_or_default(),
+            available_sources: available
+                .iter()
+                .map(|c| SourceOptionDto {
+                    id: c.source.clone(),
+                    name: sources
+                        .iter()
+                        .find(|source| source.id == c.source)
+                        .map_or_else(|| c.source.clone(), |source| source.name.clone()),
+                    game_dates: c.games,
+                })
                 .collect(),
         }
     }

@@ -27,6 +27,7 @@ testing = []
 # The crate's own tests use its disposable databases.
 iceplot-db = { path = ".", features = ["testing"] }
 pretty_assertions.workspace = true
+serde_json.workspace = true
 tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
 
 [lints]

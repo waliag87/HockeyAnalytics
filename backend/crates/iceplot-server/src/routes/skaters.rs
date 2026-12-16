@@ -5,7 +5,7 @@ use iceplot_core::query::{SkaterFilter, Sort, search_skaters, skater_card, skate
 use iceplot_core::{PlayerId, PositionFilter, SkaterMetric, TeamCode, TeamInfo};
 use serde::Deserialize;
 
-use super::{parse_metrics, resolve_season, resolve_situation, respond, validate_min_toi};
+use super::{DataQuery, parse_metrics, resolve_situation, respond, validate_min_toi};
 use crate::dto::{
     CardDto, CardsDto, MetricMap, SearchDto, SkaterRowDto, SkaterTableDto, TableMeta, round,
 };
@@ -18,7 +18,6 @@ const MAX_SEARCH_RESULTS: usize = 20;
 
 #[derive(Debug, Deserialize)]
 pub struct TableParams {
-    season: Option<String>,
     situation: Option<String>,
     metrics: String,
     position: Option<String>,
@@ -53,10 +52,11 @@ fn parse_descending(raw: Option<&str>) -> Result<bool, ApiError> {
 pub async fn table(
     State(state): State<AppState>,
     headers: HeaderMap,
+    ApiQuery(data): ApiQuery<DataQuery>,
     ApiQuery(params): ApiQuery<TableParams>,
 ) -> Result<Response, ApiError> {
-    let loaded = state.store.current();
-    let snapshot = resolve_season(&loaded.dataset, params.season.as_deref())?;
+    let (view, snapshot) = state.stats.select(data.selection()).await?;
+    let snapshot = &*snapshot;
     let situation = resolve_situation(snapshot, params.situation.as_deref())?;
     let metrics: Vec<SkaterMetric> = parse_metrics(&params.metrics)?;
     let filter = SkaterFilter {
@@ -118,7 +118,7 @@ pub async fn table(
             })
             .collect(),
     };
-    Ok(respond(&headers, &loaded.etag, &body))
+    Ok(respond(&headers, &view.etag, &body))
 }
 
 pub(crate) fn zip_rounded(
@@ -134,7 +134,6 @@ pub(crate) fn zip_rounded(
 
 #[derive(Debug, Deserialize)]
 pub struct CardParams {
-    season: Option<String>,
     situation: Option<String>,
     /// Comma separated NHL player ids.
     ids: String,
@@ -146,10 +145,11 @@ pub struct CardParams {
 pub async fn cards(
     State(state): State<AppState>,
     headers: HeaderMap,
+    ApiQuery(data): ApiQuery<DataQuery>,
     ApiQuery(params): ApiQuery<CardParams>,
 ) -> Result<Response, ApiError> {
-    let loaded = state.store.current();
-    let snapshot = resolve_season(&loaded.dataset, params.season.as_deref())?;
+    let (view, snapshot) = state.stats.select(data.selection()).await?;
+    let snapshot = &*snapshot;
     let situation = resolve_situation(snapshot, params.situation.as_deref())?;
     let metrics: Vec<SkaterMetric> =
         match params.metrics.as_deref().filter(|m| !m.trim().is_empty()) {
@@ -202,12 +202,11 @@ pub async fn cards(
         sources: snapshot.sources.clone(),
         cards,
     };
-    Ok(respond(&headers, &loaded.etag, &body))
+    Ok(respond(&headers, &view.etag, &body))
 }
 
 #[derive(Debug, Deserialize)]
 pub struct SearchParams {
-    season: Option<String>,
     q: String,
     limit: Option<usize>,
 }
@@ -216,10 +215,11 @@ pub struct SearchParams {
 pub async fn search(
     State(state): State<AppState>,
     headers: HeaderMap,
+    ApiQuery(data): ApiQuery<DataQuery>,
     ApiQuery(params): ApiQuery<SearchParams>,
 ) -> Result<Response, ApiError> {
-    let loaded = state.store.current();
-    let snapshot = resolve_season(&loaded.dataset, params.season.as_deref())?;
+    let (view, snapshot) = state.stats.select(data.selection()).await?;
+    let snapshot = &*snapshot;
     let query = params.q.trim();
     if query.chars().count() > 60 {
         return Err(ApiError::BadRequest(
@@ -231,7 +231,7 @@ pub async fn search(
         season: snapshot.season,
         results: search_skaters(snapshot, query, limit),
     };
-    Ok(respond(&headers, &loaded.etag, &body))
+    Ok(respond(&headers, &view.etag, &body))
 }
 
 #[cfg(test)]

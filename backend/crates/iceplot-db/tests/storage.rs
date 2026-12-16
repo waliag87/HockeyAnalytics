@@ -736,3 +736,45 @@ async fn bad_input_is_refused_before_a_run_starts() {
         .get(0);
     assert_eq!(runs, 0);
 }
+
+/// Real snapshot files read back unchanged, but for the order of their lines and the
+/// players' names, which follow each player's latest season.
+///
+/// Opt in with `ICEPLOT_SNAPSHOT_DIR=../../../data cargo test -- --ignored`.
+#[tokio::test]
+#[ignore = "needs snapshot files; set ICEPLOT_SNAPSHOT_DIR"]
+async fn real_snapshots_round_trip() {
+    let dir = std::env::var("ICEPLOT_SNAPSHOT_DIR").expect("ICEPLOT_SNAPSHOT_DIR");
+    let test = TestDb::new().await;
+    let mut files: Vec<_> = std::fs::read_dir(dir)
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .filter(|p| p.extension().is_some_and(|e| e == "json"))
+        .collect();
+    files.sort();
+    assert!(!files.is_empty(), "no snapshot files");
+    let normalize = |mut s: SeasonSnapshot| {
+        s.generated_at = chrono::DateTime::UNIX_EPOCH;
+        s.teams.sort_by_key(|t| t.info.code);
+        s.skaters.sort_by_key(|r| (r.situation.id(), r.player.id));
+        for r in &mut s.skaters {
+            r.player.name.clear();
+        }
+        s.team_stats.sort_by_key(|r| (r.situation.id(), r.team));
+        s
+    };
+    for path in &files {
+        let written: SeasonSnapshot =
+            serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+        test.db
+            .write_season("moneypuck", GameType::Regular, &written)
+            .await
+            .unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+    }
+    for path in &files {
+        let written: SeasonSnapshot =
+            serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+        let read = read(&test.db, &key("moneypuck", written.season.start_year())).await;
+        assert_eq!(normalize(read), normalize(written), "{}", path.display());
+    }
+}

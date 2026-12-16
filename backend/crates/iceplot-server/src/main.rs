@@ -1,17 +1,19 @@
-//! `iceplot`: serve the API (and front end) or ingest seasons from public sources.
+//! `iceplot`: serve the API (and front end), or load statistics into the database.
 
 use std::net::SocketAddr;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::time::Duration;
 
 use anyhow::Context;
 use clap::{Parser, Subcommand};
 use iceplot_core::Season;
+use iceplot_core::snapshot::SNAPSHOT_FORMAT;
+use iceplot_core::{GameType, SeasonSnapshot};
+use iceplot_db::Db;
 use iceplot_server::accounts::{Accounts, AccountsConfig};
 use iceplot_server::refresh::{self, RefreshConfig};
 use iceplot_server::session::{AuthState, CookiePolicy, DEFAULT_CLIENT_ATTEMPTS};
-use iceplot_server::store::load_dir;
-use iceplot_server::{AppConfig, AppState, Store, router};
+use iceplot_server::{AppConfig, AppState, Stats, router};
 use iceplot_sources::{Fetch, PoliteClient, PoliteClientConfig, SavedPages, SourceKind, nst};
 use tracing_subscriber::EnvFilter;
 
@@ -22,6 +24,23 @@ use tracing_subscriber::EnvFilter;
     about = "Hockey chart builder: API server and data ingest"
 )]
 struct Cli {
+    /// PostgreSQL connection string for the statistics database.
+    #[arg(
+        long,
+        env = "DATABASE_URL",
+        global = true,
+        default_value = "postgres://iceplot:iceplot@127.0.0.1:5432/iceplot",
+        hide_default_value = true
+    )]
+    database_url: String,
+    /// Most database connections to hold open.
+    #[arg(
+        long,
+        env = "ICEPLOT_DATABASE_POOL",
+        global = true,
+        default_value_t = 16
+    )]
+    database_pool: usize,
     #[command(subcommand)]
     command: Command,
 }
@@ -32,12 +51,10 @@ enum Command {
     Serve {
         #[arg(long, env = "ICEPLOT_ADDR", default_value = "127.0.0.1:8080")]
         addr: SocketAddr,
-        #[arg(long, env = "ICEPLOT_DATA_DIR", default_value = "data")]
-        data_dir: PathBuf,
         /// Directory containing the built front end (`frontend/dist`).
         #[arg(long, env = "ICEPLOT_STATIC_DIR")]
         static_dir: Option<PathBuf>,
-        /// Re-ingest the newest loaded season every N hours. Off when omitted.
+        /// Re-ingest the source's newest loaded season every N hours. Off when omitted.
         #[arg(long, env = "ICEPLOT_REFRESH_HOURS")]
         refresh_hours: Option<u64>,
         #[arg(long, env = "ICEPLOT_SOURCE", default_value = "moneypuck")]
@@ -45,9 +62,8 @@ enum Command {
         #[arg(long, env = "ICEPLOT_CACHE_DIR")]
         cache_dir: Option<PathBuf>,
         /// SQLite database for accounts and saved charts.
-        /// Defaults to `accounts.sqlite3` inside the data directory.
-        #[arg(long, env = "ICEPLOT_DB")]
-        db: Option<PathBuf>,
+        #[arg(long, env = "ICEPLOT_DB", default_value = "data/accounts.sqlite3")]
+        db: PathBuf,
         /// Send the session cookie over plain HTTP too. Only for local development
         /// without HTTPS; never in production.
         #[arg(long, env = "ICEPLOT_INSECURE_COOKIES")]
@@ -60,15 +76,13 @@ enum Command {
         #[arg(long, env = "ICEPLOT_CLIENT_ATTEMPTS", default_value_t = DEFAULT_CLIENT_ATTEMPTS)]
         client_attempts: u32,
     },
-    /// Download seasons and write snapshot files.
+    /// Download seasons into the database, replacing the source's earlier loads.
     Ingest {
         /// Seasons by starting year (e.g. 2024 for 2024–25). Repeatable.
         #[arg(long = "season", required = true, num_args = 1..)]
         seasons: Vec<Season>,
         #[arg(long, default_value = "moneypuck")]
         source: SourceKind,
-        #[arg(long, env = "ICEPLOT_DATA_DIR", default_value = "data")]
-        data_dir: PathBuf,
         /// Cache raw downloads here so re-runs are kind to the source sites.
         #[arg(long, env = "ICEPLOT_CACHE_DIR")]
         cache_dir: Option<PathBuf>,
@@ -77,6 +91,19 @@ enum Command {
         #[arg(long, value_name = "DIR")]
         nst_pages: Option<PathBuf>,
     },
+    /// Load season snapshot files (from earlier versions of `iceplot ingest`).
+    Import {
+        /// Snapshot files, or folders of them (`*.json`).
+        #[arg(required = true)]
+        paths: Vec<PathBuf>,
+        /// Source id the files came from (`moneypuck`, `nst`). Read from each file's
+        /// attributions when omitted.
+        #[arg(long)]
+        source: Option<String>,
+    },
+    /// Bring the database schema up to date. `serve`, `ingest` and `import` do this
+    /// themselves; this is for deploy pipelines that migrate as a separate step.
+    Migrate,
     /// List the Natural Stat Trick pages to save for `ingest --nst-pages`, and the
     /// file name each one is read from.
     NstPages {
@@ -126,10 +153,10 @@ async fn shutdown_signal() {
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     init_tracing();
-    match Cli::parse().command {
+    let cli = Cli::parse();
+    match cli.command {
         Command::Serve {
             addr,
-            data_dir,
             static_dir,
             refresh_hours,
             source,
@@ -139,22 +166,10 @@ async fn main() -> anyhow::Result<()> {
             trust_forwarded_for,
             client_attempts,
         } => {
-            let dataset = load_dir(&data_dir)?;
-            if dataset.is_empty() {
-                tracing::warn!(dir = %data_dir.display(), "no snapshots found; run `iceplot ingest --season 2025`");
+            let stats = Stats::new(open_db(&cli.database_url, cli.database_pool).await?);
+            if let Some(hours) = refresh_hours {
+                schedule_refresh(&stats, source, hours, cache_dir).await?;
             }
-            let newest = dataset.latest().map(|s| s.season);
-            let store = Store::new(dataset);
-            if let (Some(hours), Some(season)) = (refresh_hours, newest) {
-                let config = RefreshConfig {
-                    seasons: vec![season],
-                    source,
-                    every: Duration::from_secs(hours.max(1) * 3600),
-                    data_dir: data_dir.clone(),
-                };
-                tokio::spawn(refresh::run(client(cache_dir)?, store.clone(), config));
-            }
-            let db = db.unwrap_or_else(|| data_dir.join("accounts.sqlite3"));
             let config = AccountsConfig::default();
             let cookie = CookiePolicy {
                 secure: !insecure_cookies,
@@ -165,6 +180,10 @@ async fn main() -> anyhow::Result<()> {
                     "session cookies will be sent over plain HTTP; use this only for local development"
                 );
             }
+            if let Some(dir) = db.parent().filter(|d| !d.as_os_str().is_empty()) {
+                std::fs::create_dir_all(dir)
+                    .with_context(|| format!("creating {}", dir.display()))?;
+            }
             let accounts = Accounts::open(&db, config)
                 .with_context(|| format!("opening the accounts database {}", db.display()))?;
             let auth = AuthState {
@@ -172,7 +191,7 @@ async fn main() -> anyhow::Result<()> {
                 ..AuthState::new(accounts, cookie).with_client_attempts(client_attempts)
             };
             let app = router(
-                AppState { store, auth },
+                AppState { stats, auth },
                 &AppConfig {
                     static_dir,
                     ..AppConfig::default()
@@ -192,18 +211,27 @@ async fn main() -> anyhow::Result<()> {
         Command::Ingest {
             seasons,
             source,
-            data_dir,
             cache_dir,
             nst_pages,
         } => {
+            let db = open_db(&cli.database_url, cli.database_pool).await?;
             let fetch = client(cache_dir)?;
             match nst_pages {
                 Some(dir) => {
                     let saved = SavedPages::new(dir, fetch);
-                    ingest(&saved, &seasons, SourceKind::NaturalStatTrick, &data_dir).await?;
+                    ingest(&saved, &db, &seasons, SourceKind::NaturalStatTrick).await?;
                 }
-                None => ingest(&fetch, &seasons, source, &data_dir).await?,
+                None => ingest(&fetch, &db, &seasons, source).await?,
             }
+        }
+        Command::Import { paths, source } => {
+            let db = open_db(&cli.database_url, cli.database_pool).await?;
+            import(&db, &paths, source.as_deref()).await?;
+        }
+        Command::Migrate => {
+            let db = Db::connect(&cli.database_url, 1)?;
+            let applied = db.migrate().await?;
+            tracing::info!(?applied, "database schema is up to date");
         }
         Command::NstPages { season } => {
             println!(
@@ -219,22 +247,131 @@ async fn main() -> anyhow::Result<()> {
     Ok(())
 }
 
+/// Connects to the statistics database and brings its schema up to date.
+async fn open_db(url: &str, pool: usize) -> anyhow::Result<Db> {
+    let db = Db::connect(url, pool.max(1)).context("reading the database URL")?;
+    let applied = db
+        .migrate()
+        .await
+        .context("preparing the statistics database (is PostgreSQL running?)")?;
+    if !applied.is_empty() {
+        tracing::info!(?applied, "applied database migrations");
+    }
+    Ok(db)
+}
+
+/// Re-ingests the source's newest loaded season every `hours`, in the background.
+async fn schedule_refresh(
+    stats: &Stats,
+    source: SourceKind,
+    hours: u64,
+    cache_dir: Option<PathBuf>,
+) -> anyhow::Result<()> {
+    let newest = stats
+        .db()
+        .coverage()
+        .await?
+        .into_iter()
+        .find(|c| c.source == source.id() && c.game_type == GameType::Regular)
+        .map(|c| c.season);
+    let Some(season) = newest else {
+        tracing::warn!(
+            source = source.id(),
+            "nothing to refresh: no seasons loaded from this source; run `iceplot ingest`"
+        );
+        return Ok(());
+    };
+    let config = RefreshConfig {
+        seasons: vec![season],
+        source,
+        every: Duration::from_secs(hours.max(1) * 3600),
+    };
+    tokio::spawn(refresh::run(client(cache_dir)?, stats.clone(), config));
+    Ok(())
+}
+
 async fn ingest<F: Fetch>(
     fetch: &F,
+    db: &Db,
     seasons: &[Season],
     source: SourceKind,
-    data_dir: &Path,
 ) -> anyhow::Result<()> {
     for &season in seasons {
-        let (path, snapshot) = refresh::ingest_to_disk(fetch, season, source, data_dir)
+        let report = refresh::ingest(fetch, db, season, source)
             .await
             .with_context(|| format!("ingesting {season}"))?;
         tracing::info!(
             %season,
-            path = %path.display(),
-            skaters = snapshot.skaters.len(),
-            teams = snapshot.teams.len(),
-            "wrote snapshot"
+            source = source.id(),
+            run = report.run,
+            skaters = report.skater_rows,
+            teams = report.team_rows,
+            "loaded"
+        );
+    }
+    Ok(())
+}
+
+/// Snapshot files named directly, plus every `*.json` file in named folders.
+fn snapshot_files(paths: &[PathBuf]) -> anyhow::Result<Vec<PathBuf>> {
+    let mut files = Vec::new();
+    for path in paths {
+        if path.is_dir() {
+            let mut found: Vec<PathBuf> = std::fs::read_dir(path)
+                .with_context(|| format!("reading {}", path.display()))?
+                .filter_map(Result::ok)
+                .map(|e| e.path())
+                .filter(|p| p.extension().is_some_and(|ext| ext == "json"))
+                .collect();
+            found.sort();
+            files.extend(found);
+        } else {
+            files.push(path.clone());
+        }
+    }
+    Ok(files)
+}
+
+async fn import(db: &Db, paths: &[PathBuf], source: Option<&str>) -> anyhow::Result<()> {
+    let sources = db.sources().await?;
+    for path in snapshot_files(paths)? {
+        let text = std::fs::read_to_string(&path)
+            .with_context(|| format!("reading {}", path.display()))?;
+        let snapshot: SeasonSnapshot = serde_json::from_str(&text)
+            .with_context(|| format!("{} is not a season snapshot", path.display()))?;
+        anyhow::ensure!(
+            snapshot.format == SNAPSHOT_FORMAT,
+            "{} uses snapshot format {}; this build reads format {SNAPSHOT_FORMAT}",
+            path.display(),
+            snapshot.format
+        );
+        // The statistics source is the file's first attribution; standings sources
+        // (NHL.com) come after it.
+        let id = match source {
+            Some(id) => id.to_owned(),
+            None => snapshot
+                .sources
+                .first()
+                .and_then(|a| sources.iter().find(|s| s.url == a.url))
+                .map(|s| s.id.clone())
+                .with_context(|| {
+                    format!(
+                        "{}: cannot tell which source it came from; pass --source",
+                        path.display()
+                    )
+                })?,
+        };
+        let report = db
+            .write_season(&id, GameType::Regular, &snapshot)
+            .await
+            .with_context(|| format!("importing {}", path.display()))?;
+        tracing::info!(
+            file = %path.display(),
+            season = %snapshot.season,
+            source = id,
+            run = report.run,
+            skaters = report.skater_rows,
+            "imported"
         );
     }
     Ok(())

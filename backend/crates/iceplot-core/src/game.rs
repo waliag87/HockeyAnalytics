@@ -9,7 +9,9 @@ use serde::{Deserialize, Serialize};
 use crate::DomainError;
 
 /// The part of the year a game belongs to. Statistics from the two are never mixed.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default, Serialize, Deserialize)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default, Serialize, Deserialize,
+)]
 #[serde(rename_all = "lowercase")]
 pub enum GameType {
     #[default]
@@ -65,7 +67,9 @@ impl DateRange {
         if from <= to {
             Ok(Self { from, to })
         } else {
-            Err(DomainError::InvalidDateRange(format!("{from} is after {to}")))
+            Err(DomainError::InvalidDateRange(format!(
+                "{from} is after {to}"
+            )))
         }
     }
 

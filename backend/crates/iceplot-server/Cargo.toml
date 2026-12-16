@@ -13,8 +13,8 @@ path = "src/main.rs"
 [dependencies]
 iceplot-core.workspace = true
 iceplot-sources.workspace = true
+iceplot-db.workspace = true
 anyhow.workspace = true
-arc-swap.workspace = true
 axum.workspace = true
 chrono.workspace = true
 clap.workspace = true
@@ -32,6 +32,7 @@ getrandom = "0.4.4"
 argon2 = "0.6.0"
 
 [dev-dependencies]
+iceplot-db = { workspace = true, features = ["testing"] }
 http-body-util.workspace = true
 pretty_assertions.workspace = true
 tempfile.workspace = true

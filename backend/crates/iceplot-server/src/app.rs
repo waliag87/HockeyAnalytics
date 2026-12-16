@@ -15,13 +15,14 @@ use tower_http::set_header::SetResponseHeaderLayer;
 use tower_http::timeout::TimeoutLayer;
 use tower_http::trace::TraceLayer;
 
+use crate::ApiError;
 use crate::routes::{auth, catalog, charts, skaters, teams};
 use crate::session::{AuthState, same_origin_only};
-use crate::{ApiError, Store};
+use crate::stats::Stats;
 
 #[derive(Debug, Clone)]
 pub struct AppState {
-    pub store: Store,
+    pub stats: Stats,
     pub auth: AuthState,
 }
 

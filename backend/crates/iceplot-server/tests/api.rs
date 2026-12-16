@@ -9,13 +9,15 @@ use chrono::DateTime;
 use http_body_util::BodyExt;
 use iceplot_core::snapshot::{SNAPSHOT_FORMAT, TeamSeason};
 use iceplot_core::{
-    Dataset, OffIce, PlayerId, PlayerInfo, Position, Season, SeasonSnapshot, Situation,
+    GameType, OffIce, PlayerId, PlayerInfo, Position, Season, SeasonSnapshot, Situation,
     SkaterRecord, SkaterStats, SourceAttribution, Standings, TeamCode, TeamInfo, TeamRecord,
     TeamStats,
 };
+use iceplot_db::testing::TestDb;
+use iceplot_db::{Db, Game, GameLogs, SkaterGame};
 use iceplot_server::accounts::{Accounts, AccountsConfig, HashCost};
 use iceplot_server::session::{AuthState, CookiePolicy};
-use iceplot_server::{AppConfig, AppState, Store, router};
+use iceplot_server::{AppConfig, AppState, Stats, router};
 use pretty_assertions::assert_eq;
 use serde_json::Value;
 use tower::ServiceExt;
@@ -41,7 +43,8 @@ fn skater(
             games_played: 40,
             toi_seconds: toi_min * 60.0,
             goals,
-            primary_assists: goals / 2.0,
+            // Whole numbers: the database stores counts as integers.
+            primary_assists: (goals / 2.0).floor(),
             shots_on_goal: goals * 8.0,
             xgf: 20.0 + goals,
             xga: 30.0 - goals,
@@ -150,8 +153,8 @@ fn season_snapshot(year: u16) -> SeasonSnapshot {
         season: Season::new(year).unwrap(),
         generated_at: DateTime::from_timestamp(1_700_000_000 + i64::from(year), 0).unwrap(),
         sources: vec![SourceAttribution {
-            name: "Test".into(),
-            url: "https://example.org".into(),
+            name: "MoneyPuck.com".into(),
+            url: "https://moneypuck.com/data.htm".into(),
         }],
         teams,
         skaters,
@@ -159,7 +162,20 @@ fn season_snapshot(year: u16) -> SeasonSnapshot {
     }
 }
 
-fn app_with(dataset: Dataset, config: &AppConfig) -> axum::Router {
+/// A router over a disposable database, which lives as long as this value.
+struct Fixture {
+    app: axum::Router,
+    db: TestDb,
+}
+
+async fn app_with(snapshots: &[SeasonSnapshot], config: &AppConfig) -> Fixture {
+    let test = TestDb::new().await;
+    for snapshot in snapshots {
+        test.db
+            .write_season("moneypuck", GameType::Regular, snapshot)
+            .await
+            .unwrap();
+    }
     let accounts = Accounts::open_in_memory(AccountsConfig {
         hash_cost: HashCost::INSECURE_FOR_TESTS,
         ..AccountsConfig::default()
@@ -169,27 +185,30 @@ fn app_with(dataset: Dataset, config: &AppConfig) -> axum::Router {
         secure: true,
         max_age: std::time::Duration::from_secs(60),
     };
-    router(
+    let app = router(
         AppState {
-            store: Store::new(dataset),
+            stats: Stats::new(test.db.clone()),
             auth: AuthState::new(accounts, cookie),
         },
         config,
-    )
+    );
+    Fixture { app, db: test }
 }
 
-fn app() -> axum::Router {
+async fn app() -> Fixture {
     app_with(
-        Dataset::new([season_snapshot(2023), season_snapshot(2024)]),
+        &[season_snapshot(2023), season_snapshot(2024)],
         &AppConfig::default(),
     )
+    .await
 }
 
 async fn send(
     app: axum::Router,
-    uri: &str,
+    uri: impl AsRef<str>,
     headers: &[(&str, &str)],
 ) -> (StatusCode, HeaderMap, Value) {
+    let uri = uri.as_ref();
     let mut request = Request::builder().uri(uri);
     for (name, value) in headers {
         request = request.header(*name, *value);
@@ -210,7 +229,8 @@ async fn send(
 }
 
 async fn get(uri: &str) -> (StatusCode, HeaderMap, Value) {
-    send(app(), uri, &[]).await
+    let fixture = app().await;
+    send(fixture.app.clone(), uri, &[]).await
 }
 
 async fn expect_problem(uri: &str, status: StatusCode, detail_fragment: &str) {
@@ -273,14 +293,32 @@ async fn catalog_describes_seasons_metrics_and_teams() {
     assert_eq!(xgf["unit"], "per60");
     assert_eq!(xgf["category_label"], "Expected goals");
     assert!(body["metrics"]["card_default"].as_array().unwrap().len() >= 6);
-    assert_eq!(body["teams"].as_array().unwrap().len(), 3);
+    // Every team with data, standings or not (COL has statistics only).
+    let teams: Vec<&str> = body["teams"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|t| t["code"].as_str().unwrap())
+        .collect();
+    assert_eq!(teams, ["COL", "EDM", "OTT", "TOR"]);
+    assert_eq!(body["seasons"][0]["source"], "moneypuck");
+    assert_eq!(
+        body["seasons"][0]["available_sources"][0]["name"],
+        "MoneyPuck.com"
+    );
 }
 
 #[tokio::test]
 async fn conditional_requests_get_304() {
     let (_, headers, _) = get("/api/v1/catalog").await;
     let etag = headers[header::ETAG].to_str().unwrap().to_owned();
-    let (status, headers, body) = send(app(), "/api/v1/catalog", &[("if-none-match", &etag)]).await;
+    let fixture = app().await;
+    let (status, headers, body) = send(
+        fixture.app.clone(),
+        "/api/v1/catalog",
+        &[("if-none-match", &etag)],
+    )
+    .await;
     assert_eq!(status, StatusCode::NOT_MODIFIED);
     assert_eq!(headers[header::ETAG], etag.as_str());
     assert_eq!(body, Value::Null);
@@ -308,7 +346,7 @@ async fn skater_table_filters_sorts_and_limits() {
     assert_eq!(body["rows"][0]["values"]["goals"], 25.0);
     assert_eq!(body["rows"][0]["percentiles"]["goals"], 87.5);
     assert_eq!(body["league"]["goals"]["median"], 17.5);
-    assert_eq!(body["sources"][0]["name"], "Test");
+    assert_eq!(body["sources"][0]["name"], "MoneyPuck.com");
 }
 
 #[tokio::test]
@@ -521,7 +559,8 @@ async fn team_table_includes_standings_and_fallback_names() {
 
 #[tokio::test]
 async fn empty_dataset_explains_how_to_load_data() {
-    let app = app_with(Dataset::default(), &AppConfig::default());
+    let fixture = app_with(&[], &AppConfig::default()).await;
+    let app = fixture.app.clone();
     let (status, _, body) = send(app.clone(), "/api/v1/catalog", &[]).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body["seasons"], serde_json::json!([]));
@@ -537,7 +576,13 @@ async fn unknown_api_paths_are_json_404s() {
 
 #[tokio::test]
 async fn responses_carry_security_cors_and_request_id_headers() {
-    let (_, headers, _) = send(app(), "/api/health", &[("origin", "https://example.com")]).await;
+    let fixture = app().await;
+    let (_, headers, _) = send(
+        fixture.app.clone(),
+        "/api/health",
+        &[("origin", "https://example.com")],
+    )
+    .await;
     assert_eq!(headers["x-content-type-options"], "nosniff");
     assert!(
         headers["content-security-policy"]
@@ -567,7 +612,8 @@ async fn serves_the_front_end_with_spa_fallback_and_immutable_assets() {
         static_dir: Some(dir.path().to_owned()),
         ..AppConfig::default()
     };
-    let app = app_with(Dataset::new([season_snapshot(2024)]), &config);
+    let fixture = app_with(&[season_snapshot(2024)], &config).await;
+    let app = fixture.app.clone();
 
     let response = app
         .clone()
@@ -607,4 +653,195 @@ async fn serves_the_front_end_with_spa_fallback_and_immutable_assets() {
         .unwrap();
     assert_eq!(response.status(), StatusCode::OK);
     assert_ne!(response.headers()[header::CACHE_CONTROL], "no-cache");
+}
+
+/// MoneyPuck season totals for 2024, plus NST game logs for two EDM–TOR games.
+async fn two_sources() -> Fixture {
+    let fixture = app().await;
+    let day = |d| chrono::NaiveDate::from_ymd_opt(2024, 10, d).unwrap();
+    let line = |game_id, goals| SkaterGame {
+        game_id,
+        situation: Situation::FiveOnFive,
+        player: PlayerInfo {
+            id: PlayerId(8_478_402),
+            name: "Connor McDavid".into(),
+            team: TeamCode::parse("EDM").unwrap(),
+            position: Position::Center,
+        },
+        stats: SkaterStats {
+            games_played: 1,
+            toi_seconds: 1200.0,
+            goals,
+            ..SkaterStats::default()
+        },
+    };
+    let game = |id, date| Game {
+        id,
+        date,
+        home: TeamCode::parse("EDM").unwrap(),
+        away: TeamCode::parse("TOR").unwrap(),
+        score: None,
+        decided_in: None,
+    };
+    fixture
+        .db
+        .db
+        .write_games(
+            "nst",
+            &GameLogs {
+                season: Some(Season::new(2024).unwrap()),
+                games: vec![game(1, day(8)), game(2, day(12))],
+                skaters: vec![line(1, 2.0), line(2, 1.0)],
+                ..GameLogs::default()
+            },
+        )
+        .await
+        .unwrap();
+    fixture
+}
+
+fn goals(body: &Value) -> f64 {
+    body["rows"][0]["values"]["goals"].as_f64().unwrap()
+}
+
+#[tokio::test]
+async fn reads_any_source_and_splits_game_logs_by_date() {
+    let fixture = two_sources().await;
+    let call = |query: &str| {
+        let uri = format!("/api/v1/skaters?season=2024&metrics=goals&sort=goals{query}");
+        send(fixture.app.clone(), uri, &[])
+    };
+
+    // The best-ranked source by default; another by name.
+    let (status, _, body) = call("").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["sources"][0]["name"], "MoneyPuck.com");
+    let (_, _, body) = call("&source=nst").await;
+    assert_eq!(body["sources"][0]["name"], "Natural Stat Trick");
+    assert_eq!(goals(&body), 3.0);
+
+    // A date range picks the source with game logs.
+    let (status, _, body) = call("&from=2024-10-01&to=2024-10-10").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(goals(&body), 2.0);
+    let (_, _, body) = call("&from=2024-10-10").await;
+    assert_eq!(goals(&body), 1.0);
+
+    let (_, _, catalog) = send(fixture.app.clone(), "/api/v1/catalog", &[]).await;
+    let nst = &catalog["seasons"][0]["available_sources"][1];
+    assert_eq!(nst["id"], "nst");
+    assert_eq!(
+        nst["game_dates"],
+        serde_json::json!({ "from": "2024-10-08", "to": "2024-10-12" })
+    );
+}
+
+#[tokio::test]
+async fn explains_selections_that_cannot_be_met() {
+    let fixture = two_sources().await;
+    for (uri, status, fragment) in [
+        (
+            "/api/v1/skaters?metrics=goals&season=2024&source=moneypuck&from=2024-10-01",
+            StatusCode::NOT_FOUND,
+            "game-by-game",
+        ),
+        (
+            "/api/v1/skaters?metrics=goals&season=2023&from=2024-10-01",
+            StatusCode::NOT_FOUND,
+            "game-by-game",
+        ),
+        (
+            "/api/v1/skaters?metrics=goals&season=2024&source=elsewhere",
+            StatusCode::NOT_FOUND,
+            "Available: moneypuck, nst",
+        ),
+        (
+            "/api/v1/skaters?metrics=goals&season=2024&from=10/01/2024",
+            StatusCode::BAD_REQUEST,
+            "YYYY-MM-DD",
+        ),
+        (
+            "/api/v1/skaters?metrics=goals&season=2024&from=2024-10-12&to=2024-10-01",
+            StatusCode::BAD_REQUEST,
+            "",
+        ),
+        (
+            "/api/v1/teams?metrics=gf&game_type=playoffs",
+            StatusCode::NOT_FOUND,
+            "playoffs",
+        ),
+        (
+            "/api/v1/teams?metrics=gf&game_type=preseason",
+            StatusCode::BAD_REQUEST,
+            "",
+        ),
+    ] {
+        let (got, _, body) = send(fixture.app.clone(), uri, &[]).await;
+        assert_eq!(got, status, "{uri}: {body}");
+        let detail = body["detail"].as_str().unwrap();
+        assert!(detail.contains(fragment), "{uri}: `{detail}`");
+    }
+}
+
+#[tokio::test]
+async fn new_loads_show_up_with_a_new_etag() {
+    let test = TestDb::new().await;
+    test.db
+        .write_season("moneypuck", GameType::Regular, &season_snapshot(2023))
+        .await
+        .unwrap();
+    let accounts = Accounts::open_in_memory(AccountsConfig {
+        hash_cost: HashCost::INSECURE_FOR_TESTS,
+        ..AccountsConfig::default()
+    })
+    .unwrap();
+    let stats = Stats::new(test.db.clone()).with_recheck(std::time::Duration::from_secs(3600));
+    let app = router(
+        AppState {
+            stats: stats.clone(),
+            auth: AuthState::new(
+                accounts,
+                CookiePolicy {
+                    secure: true,
+                    max_age: std::time::Duration::from_secs(60),
+                },
+            ),
+        },
+        &AppConfig::default(),
+    );
+    let (_, before, body) = send(app.clone(), "/api/v1/catalog", &[]).await;
+    assert_eq!(body["seasons"].as_array().unwrap().len(), 1);
+
+    test.db
+        .write_season("moneypuck", GameType::Regular, &season_snapshot(2024))
+        .await
+        .unwrap();
+    // Within the recheck interval the cached version still serves...
+    let (_, same, _) = send(app.clone(), "/api/v1/catalog", &[]).await;
+    assert_eq!(same[header::ETAG], before[header::ETAG]);
+    // ...until it is invalidated (as the refresh loop does) or the interval passes.
+    stats.invalidate();
+    let (_, after, body) = send(app, "/api/v1/catalog", &[]).await;
+    assert_ne!(after[header::ETAG], before[header::ETAG]);
+    assert_eq!(body["seasons"][0]["id"], 2024);
+}
+
+#[tokio::test]
+async fn health_fails_when_the_database_is_unreachable() {
+    let accounts = Accounts::open_in_memory(AccountsConfig::default()).unwrap();
+    let app = router(
+        AppState {
+            stats: Stats::new(Db::connect("postgres://nobody@127.0.0.1:1/none", 1).unwrap()),
+            auth: AuthState::new(
+                accounts,
+                CookiePolicy {
+                    secure: true,
+                    max_age: std::time::Duration::from_secs(60),
+                },
+            ),
+        },
+        &AppConfig::default(),
+    );
+    let (status, _, body) = send(app, "/api/health", &[]).await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{body}");
 }

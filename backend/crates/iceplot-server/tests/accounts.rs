@@ -7,10 +7,10 @@ use std::time::Duration;
 use axum::body::Body;
 use axum::http::{HeaderMap, Method, Request, StatusCode, header};
 use http_body_util::BodyExt;
-use iceplot_core::Dataset;
+use iceplot_db::Db;
 use iceplot_server::accounts::{Accounts, AccountsConfig, HashCost};
 use iceplot_server::session::{AuthState, CookiePolicy};
-use iceplot_server::{AppConfig, AppState, Store, router};
+use iceplot_server::{AppConfig, AppState, Stats, router};
 use pretty_assertions::assert_eq;
 use serde_json::{Value, json};
 use tower::ServiceExt;
@@ -29,7 +29,8 @@ fn app() -> axum::Router {
     };
     router(
         AppState {
-            store: Store::new(Dataset::new([])),
+            // Account routes never touch statistics; this pool never connects.
+            stats: Stats::new(Db::connect("postgres://unused@127.0.0.1:1/unused", 1).unwrap()),
             auth: AuthState::new(accounts, cookie),
         },
         &AppConfig::default(),

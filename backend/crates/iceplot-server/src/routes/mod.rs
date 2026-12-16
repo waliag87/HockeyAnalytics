@@ -1,5 +1,5 @@
-//! Route handlers. Each handler validates its query, reads the current dataset
-//! snapshot without locking, and responds with a cacheable JSON document.
+//! Route handlers. Each handler validates its query, reads the statistics it names
+//! (cached in memory by data version), and responds with a cacheable JSON document.
 
 pub mod auth;
 pub mod catalog;
@@ -10,10 +10,11 @@ pub mod teams;
 use axum::Json;
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
-use iceplot_core::{Dataset, Season, SeasonSnapshot, Situation};
-use serde::Serialize;
+use iceplot_core::{SeasonSnapshot, Situation};
+use serde::{Deserialize, Serialize};
 
 use crate::ApiError;
+use crate::stats::Selection;
 
 /// Upper bound on metrics per request, keeping responses small and charts legible.
 pub const MAX_METRICS: usize = 16;
@@ -48,29 +49,32 @@ pub(crate) fn respond<T: Serialize>(request_headers: &HeaderMap, etag: &str, bod
     response
 }
 
-pub(crate) fn resolve_season<'a>(
-    dataset: &'a Dataset,
-    raw: Option<&str>,
-) -> Result<&'a SeasonSnapshot, ApiError> {
-    let Some(raw) = raw.filter(|r| !r.trim().is_empty()) else {
-        return dataset.latest().ok_or_else(|| {
-            ApiError::Unavailable(
-                "No seasons have been loaded yet. Run `iceplot ingest` to fetch data.".into(),
-            )
-        });
-    };
-    let season: Season = raw.parse()?;
-    dataset.get(season).ok_or_else(|| {
-        let available: Vec<String> = dataset.seasons().map(|s| s.season.label()).collect();
-        ApiError::NotFound(format!(
-            "No data for the {season} season. Available: {}.",
-            if available.is_empty() {
-                "none".to_owned()
-            } else {
-                available.join(", ")
-            }
-        ))
-    })
+/// The query parameters that pick which statistics a data route reads. All are
+/// optional: the newest regular season from the best-ranked source, by default.
+#[derive(Debug, Default, Deserialize)]
+pub struct DataQuery {
+    /// Starting year or label, e.g. `2024` or `2024-25`.
+    season: Option<String>,
+    /// Source id, e.g. `moneypuck` or `nst`.
+    source: Option<String>,
+    /// `regular` or `playoffs`.
+    game_type: Option<String>,
+    /// First game date to include, `YYYY-MM-DD`. Needs a source with game logs.
+    from: Option<String>,
+    /// Last game date to include, `YYYY-MM-DD`.
+    to: Option<String>,
+}
+
+impl DataQuery {
+    pub(crate) fn selection(&self) -> Selection<'_> {
+        Selection {
+            season: self.season.as_deref(),
+            source: self.source.as_deref(),
+            game_type: self.game_type.as_deref(),
+            from: self.from.as_deref(),
+            to: self.to.as_deref(),
+        }
+    }
 }
 
 pub(crate) fn resolve_situation(

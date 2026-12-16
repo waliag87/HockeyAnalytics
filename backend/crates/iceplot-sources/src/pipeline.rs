@@ -17,6 +17,16 @@ pub enum SourceKind {
     NaturalStatTrick,
 }
 
+impl SourceKind {
+    /// The source's id in the statistics database.
+    pub const fn id(self) -> &'static str {
+        match self {
+            Self::MoneyPuck => "moneypuck",
+            Self::NaturalStatTrick => "nst",
+        }
+    }
+}
+
 impl FromStr for SourceKind {
     type Err = String;
     fn from_str(s: &str) -> Result<Self, Self::Err> {

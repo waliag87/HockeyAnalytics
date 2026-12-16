@@ -6,14 +6,13 @@ use iceplot_core::{TeamInfo, TeamMetric};
 use serde::Deserialize;
 
 use super::skaters::zip_rounded;
-use super::{parse_metrics, resolve_season, resolve_situation, respond};
+use super::{DataQuery, parse_metrics, resolve_situation, respond};
 use crate::dto::{TableMeta, TeamRowDto, TeamTableDto};
 use crate::extract::ApiQuery;
 use crate::{ApiError, AppState};
 
 #[derive(Debug, Deserialize)]
 pub struct TableParams {
-    season: Option<String>,
     situation: Option<String>,
     metrics: String,
 }
@@ -22,10 +21,11 @@ pub struct TableParams {
 pub async fn table(
     State(state): State<AppState>,
     headers: HeaderMap,
+    ApiQuery(data): ApiQuery<DataQuery>,
     ApiQuery(params): ApiQuery<TableParams>,
 ) -> Result<Response, ApiError> {
-    let loaded = state.store.current();
-    let snapshot = resolve_season(&loaded.dataset, params.season.as_deref())?;
+    let (view, snapshot) = state.stats.select(data.selection()).await?;
+    let snapshot = &*snapshot;
     let situation = resolve_situation(snapshot, params.situation.as_deref())?;
     let metrics: Vec<TeamMetric> = parse_metrics(&params.metrics)?;
     let table = team_table(snapshot, situation, &metrics);
@@ -72,5 +72,5 @@ pub async fn table(
             })
             .collect(),
     };
-    Ok(respond(&headers, &loaded.etag, &body))
+    Ok(respond(&headers, &view.etag, &body))
 }

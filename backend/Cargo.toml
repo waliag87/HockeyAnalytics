@@ -11,10 +11,10 @@ repository = "https://github.com/iceplot/iceplot"
 
 [workspace.dependencies]
 iceplot-core = { path = "crates/iceplot-core" }
+iceplot-db = { path = "crates/iceplot-db" }
 iceplot-sources = { path = "crates/iceplot-sources" }
 
 anyhow = "1"
-arc-swap = "1"
 axum = "0.8"
 chrono = { version = "0.4", default-features = false, features = ["clock", "serde", "std"] }
 clap = { version = "4", features = ["derive", "env"] }
