@@ -152,6 +152,39 @@ async fn a_returning_account_is_found_by_subject_and_its_profile_refreshed() {
 }
 
 #[tokio::test]
+async fn signing_in_again_replaces_the_browsers_old_session() {
+    let (google, app) = setup().await;
+    let old = sign_in(&app, &google, "1001").await;
+    let started = start(&app, None).await;
+    let token = KEYS[0].sign(&claims("2002", started.nonce()));
+    let code = google.issue_code(started.code_challenge(), token).await;
+    let uri = format!(
+        "/api/v1/auth/google/callback?state={}&code={code}",
+        started.state()
+    );
+    let reply = call(Method::GET, &uri)
+        .cookie(&old)
+        .cookie(&started.cookie)
+        .navigation()
+        .send(&app)
+        .await;
+    let new = reply.cookie(SESSION).unwrap();
+    assert_ne!(new, old);
+    let status = |cookie: String| {
+        let app = app.clone();
+        async move {
+            call(Method::GET, "/api/v1/auth/me")
+                .cookie(&cookie)
+                .send(&app)
+                .await
+                .status
+        }
+    };
+    assert_eq!(status(old).await, StatusCode::UNAUTHORIZED);
+    assert_eq!(status(new).await, StatusCode::OK);
+}
+
+#[tokio::test]
 async fn saved_charts_work_after_signing_in() {
     let (google, app) = setup().await;
     let session = sign_in(&app, &google, "1001").await;

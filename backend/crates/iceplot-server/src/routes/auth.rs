@@ -233,8 +233,8 @@ async fn finish(
 
     // The `state` must be the one this browser was given when it left for Google.
     // A callback carrying someone else's `state` (a login-CSRF attempt) or arriving
-    // after the cookie expired stops here. Digests are compared so the comparison
-    // takes the same time wherever the values differ.
+    // after the cookie expired stops here. Digests are compared, so response timing
+    // says nothing useful about the cookie's value.
     let returned = params.get("state").map(String::as_str);
     let Some(state_param) = returned
         .zip(state.auth.cookie.attempt(headers))
@@ -300,6 +300,12 @@ async fn finish(
         new = arrival == Arrival::New,
         "signed in with Google"
     );
+    // A session this browser already had is replaced, not left behind.
+    if let Some(previous) = state.auth.cookie.token(headers) {
+        if let Err(error) = accounts.logout(&previous).await {
+            internal(&error);
+        }
+    }
 
     let mut response = redirect(&return_to);
     let set = response.headers_mut();
