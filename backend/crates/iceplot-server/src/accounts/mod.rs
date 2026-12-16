@@ -1,11 +1,12 @@
 //! User accounts, sign-in sessions and saved charts, kept in SQLite.
 //!
-//! * Passwords are hashed with Argon2id (OWASP's recommended parameters by default)
-//!   on a blocking thread, never while the database is locked.
+//! * Accounts come from Google: one per Google subject id (`sub`), holding only that
+//!   id, the email address, the display name and when the account was created. There
+//!   are no passwords. Signing in again refreshes the email address and name.
+//! * A sign-in attempt (the `state`, nonce and PKCE verifier of one visit to Google) is
+//!   kept server-side for ten minutes and can be used once. See [`SignInAttempt`].
 //! * A session is a random 256-bit token held by the browser in an `HttpOnly` cookie;
 //!   the database keeps only its SHA-256, so a leaked database cannot sign anyone in.
-//! * Signing in with an unknown username still runs a full hash, so response times do
-//!   not reveal which usernames exist.
 //! * Every saved-chart query is scoped to its owner: another account's chart behaves
 //!   exactly like one that does not exist.
 
@@ -18,10 +19,8 @@ use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
-use argon2::password_hash::{PasswordHasher, PasswordVerifier};
-use argon2::{Algorithm, Argon2, Params, Version};
 use chrono::{DateTime, Utc};
-use rusqlite::{Connection, ErrorCode, OptionalExtension, params};
+use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use thiserror::Error;
@@ -35,12 +34,6 @@ pub const MAX_CHARTS: usize = 500;
 pub enum AccountsError {
     #[error("{0}")]
     Invalid(String),
-    #[error("That username is taken. Try another.")]
-    UsernameTaken,
-    #[error("The username or password is incorrect.")]
-    InvalidCredentials,
-    #[error("Your current password is incorrect.")]
-    WrongPassword,
     #[error("That chart was not found in your saved charts.")]
     ChartNotFound,
     #[error(
@@ -49,64 +42,85 @@ pub enum AccountsError {
     ChartLimit,
     #[error("database error: {0}")]
     Database(#[from] rusqlite::Error),
-    #[error("password hashing failed: {0}")]
-    Hash(String),
     #[error("randomness unavailable: {0}")]
     Random(String),
     #[error("background task failed: {0}")]
     Task(String),
 }
 
-/// Argon2id cost. The default follows OWASP's Password Storage Cheat Sheet
-/// (19 MiB, 2 passes, 1 lane).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct HashCost {
-    pub memory_kib: u32,
-    pub iterations: u32,
-    pub parallelism: u32,
-}
-
-impl Default for HashCost {
-    fn default() -> Self {
-        Self {
-            memory_kib: Params::DEFAULT_M_COST,
-            iterations: Params::DEFAULT_T_COST,
-            parallelism: Params::DEFAULT_P_COST,
-        }
-    }
-}
-
-impl HashCost {
-    /// The cheapest legal cost. For tests only: it offers no protection.
-    pub const INSECURE_FOR_TESTS: Self = Self {
-        memory_kib: 8,
-        iterations: 1,
-        parallelism: 1,
-    };
-}
-
 #[derive(Debug, Clone)]
 pub struct AccountsConfig {
     pub session_ttl: Duration,
-    pub hash_cost: HashCost,
+    /// How long someone has to finish signing in at Google.
+    pub sign_in_ttl: Duration,
 }
 
 impl Default for AccountsConfig {
     fn default() -> Self {
         Self {
             session_ttl: Duration::from_secs(30 * 24 * 3600),
-            hash_cost: HashCost::default(),
+            sign_in_ttl: Duration::from_secs(10 * 60),
         }
     }
 }
 
+/// A signed-in account, as the API shows it. The Google subject id stays private.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct User {
-    #[serde(skip)]
     pub id: i64,
-    pub username: String,
+    pub name: String,
+    pub email: String,
+    #[serde(skip)]
     pub created_at: DateTime<Utc>,
+}
+
+/// Who Google says signed in, after the ID token has been verified.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GoogleIdentity {
+    /// Google's stable, never-reassigned account id: the only thing accounts are
+    /// matched on.
+    pub subject: String,
+    /// Verified by Google, but it can change, so it is profile data, not identity.
+    pub email: String,
+    pub name: String,
+}
+
+/// Whether signing in created the account or found it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Arrival {
+    New,
+    Returning,
+}
+
+/// What the server keeps about one visit to Google, keyed by its `state`.
+#[derive(Clone, PartialEq, Eq)]
+pub struct SignInAttempt {
+    /// Must come back inside the ID token, tying the token to this attempt.
+    pub nonce: String,
+    /// The PKCE secret whose hash went to Google with the authorization request.
+    pub code_verifier: String,
+    /// A path on this site to return to afterwards.
+    pub return_to: String,
+}
+
+impl fmt::Debug for SignInAttempt {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("SignInAttempt")
+            .field("return_to", &self.return_to)
+            .finish_non_exhaustive()
+    }
+}
+
+/// `bytes` random bytes from the operating system, as lowercase hex.
+pub fn random_hex(bytes: usize) -> Result<String, AccountsError> {
+    let mut buffer = vec![0u8; bytes];
+    getrandom::fill(&mut buffer).map_err(|e| AccountsError::Random(e.to_string()))?;
+    Ok(hex(&buffer))
+}
+
+fn sha256(text: &str) -> Vec<u8> {
+    Sha256::digest(text.as_bytes()).to_vec()
 }
 
 /// The secret a browser holds to stay signed in. Its `Debug` output is redacted.
@@ -117,9 +131,7 @@ impl SessionToken {
     const BYTES: usize = 32;
 
     fn generate() -> Result<Self, AccountsError> {
-        let mut bytes = [0u8; Self::BYTES];
-        getrandom::fill(&mut bytes).map_err(|e| AccountsError::Random(e.to_string()))?;
-        Ok(Self(hex(&bytes)))
+        random_hex(Self::BYTES).map(Self)
     }
 
     /// Accepts only well-formed tokens, so junk cookies never reach the database.
@@ -134,7 +146,7 @@ impl SessionToken {
     }
 
     fn digest(&self) -> Vec<u8> {
-        Sha256::digest(self.0.as_bytes()).to_vec()
+        sha256(&self.0)
     }
 }
 
@@ -219,9 +231,6 @@ pub enum Saved {
 
 struct Inner {
     conn: Mutex<Connection>,
-    argon2: Argon2<'static>,
-    /// A real hash of a random password, verified against when a username is unknown.
-    decoy_hash: String,
     config: AccountsConfig,
 }
 
@@ -246,15 +255,17 @@ fn time(seconds: i64) -> DateTime<Utc> {
     DateTime::from_timestamp(seconds, 0).unwrap_or_default()
 }
 
-/// Runs CPU-heavy or blocking work off the async runtime.
-async fn blocking<T, F>(work: F) -> Result<T, AccountsError>
-where
-    T: Send + 'static,
-    F: FnOnce() -> Result<T, AccountsError> + Send + 'static,
-{
-    tokio::task::spawn_blocking(work)
-        .await
-        .map_err(|e| AccountsError::Task(e.to_string()))?
+fn seconds(duration: Duration) -> i64 {
+    i64::try_from(duration.as_secs()).unwrap_or(i64::MAX)
+}
+
+fn user_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<User> {
+    Ok(User {
+        id: r.get(0)?,
+        name: r.get(1)?,
+        email: r.get(2)?,
+        created_at: time(r.get(3)?),
+    })
 }
 
 impl Accounts {
@@ -283,21 +294,9 @@ impl Accounts {
         conn.pragma_update(None, "foreign_keys", true)?;
         conn.busy_timeout(Duration::from_secs(5))?;
         schema::migrate(&mut conn)?;
-        let cost = config.hash_cost;
-        let params = Params::new(cost.memory_kib, cost.iterations, cost.parallelism, None)
-            .map_err(|e| AccountsError::Hash(e.to_string()))?;
-        let argon2 = Argon2::new(Algorithm::Argon2id, Version::V0x13, params);
-        let mut decoy = [0u8; 16];
-        getrandom::fill(&mut decoy).map_err(|e| AccountsError::Random(e.to_string()))?;
-        let decoy_hash = argon2
-            .hash_password(hex(&decoy).as_bytes())
-            .map_err(|e| AccountsError::Hash(e.to_string()))?
-            .to_string();
         Ok(Self {
             inner: Arc::new(Inner {
                 conn: Mutex::new(conn),
-                argon2,
-                decoy_hash,
                 config,
             }),
         })
@@ -314,116 +313,133 @@ impl Accounts {
         F: FnOnce(&mut Connection) -> Result<T, AccountsError> + Send + 'static,
     {
         let inner = Arc::clone(&self.inner);
-        blocking(move || work(&mut lock(&inner.conn))).await
+        tokio::task::spawn_blocking(move || work(&mut lock(&inner.conn)))
+            .await
+            .map_err(|e| AccountsError::Task(e.to_string()))?
     }
 
-    async fn hash(&self, password: String) -> Result<String, AccountsError> {
-        let inner = Arc::clone(&self.inner);
-        blocking(move || {
-            inner
-                .argon2
-                .hash_password(password.as_bytes())
-                .map(|h| h.to_string())
-                .map_err(|e| AccountsError::Hash(e.to_string()))
-        })
-        .await
-    }
-
-    /// Checks a password against a stored hash (or the decoy, when there is none).
-    async fn verify(&self, password: String, hash: Option<String>) -> Result<bool, AccountsError> {
-        let inner = Arc::clone(&self.inner);
-        blocking(move || {
-            let known = hash.is_some();
-            let hash = hash.unwrap_or_else(|| inner.decoy_hash.clone());
-            let matches = inner
-                .argon2
-                .verify_password(password.as_bytes(), hash.as_str())
-                .is_ok();
-            Ok(known && matches)
-        })
-        .await
-    }
-
-    async fn start_session(&self, user_id: i64) -> Result<SessionToken, AccountsError> {
-        let token = SessionToken::generate()?;
-        let digest = token.digest();
-        let ttl = i64::try_from(self.inner.config.session_ttl.as_secs()).unwrap_or(i64::MAX);
+    /// Remembers a sign-in attempt under its `state` until it is taken or expires.
+    /// Expired attempts are swept out at the same time.
+    pub async fn save_sign_in_attempt(
+        &self,
+        state: &str,
+        attempt: SignInAttempt,
+    ) -> Result<(), AccountsError> {
+        let state_hash = sha256(state);
+        let ttl = seconds(self.inner.config.sign_in_ttl);
         self.db(move |conn| {
             let now = now();
-            conn.execute("DELETE FROM sessions WHERE expires_at <= ?1", [now])?;
+            conn.execute("DELETE FROM sign_in_attempts WHERE expires_at <= ?1", [now])?;
             conn.execute(
-                "INSERT INTO sessions (token_hash, user_id, created_at, expires_at) VALUES (?1, ?2, ?3, ?4)",
-                params![digest, user_id, now, now.saturating_add(ttl)],
+                "INSERT INTO sign_in_attempts (state_hash, nonce, code_verifier, return_to, expires_at) \
+                 VALUES (?1, ?2, ?3, ?4, ?5)",
+                params![
+                    state_hash,
+                    attempt.nonce,
+                    attempt.code_verifier,
+                    attempt.return_to,
+                    now.saturating_add(ttl)
+                ],
             )?;
             Ok(())
         })
-        .await?;
-        Ok(token)
+        .await
     }
 
-    pub async fn register(
+    /// Removes and returns the attempt saved under `state`, if it exists and has not
+    /// expired. A second call with the same `state` finds nothing, so a callback URL
+    /// cannot be replayed.
+    pub async fn take_sign_in_attempt(
         &self,
-        username: &str,
-        password: &str,
-    ) -> Result<(User, SessionToken), AccountsError> {
-        let username = validate::username(username)
-            .map_err(AccountsError::Invalid)?
-            .to_owned();
-        let password = validate::password(password, &username).map_err(AccountsError::Invalid)?;
-        let hash = self.hash(password.to_owned()).await?;
-        let user = self
-            .db(move |conn| {
-                let created = now();
-                let inserted = conn.execute(
-                    "INSERT INTO users (username, password_hash, created_at) VALUES (?1, ?2, ?3)",
-                    params![username, hash, created],
-                );
-                match inserted {
-                    Err(rusqlite::Error::SqliteFailure(e, _))
-                        if e.code == ErrorCode::ConstraintViolation =>
-                    {
-                        Err(AccountsError::UsernameTaken)
-                    }
-                    Err(e) => Err(e.into()),
-                    Ok(_) => Ok(User {
-                        id: conn.last_insert_rowid(),
-                        username,
-                        created_at: time(created),
-                    }),
-                }
-            })
-            .await?;
-        let token = self.start_session(user.id).await?;
-        Ok((user, token))
+        state: &str,
+    ) -> Result<Option<SignInAttempt>, AccountsError> {
+        let state_hash = sha256(state);
+        self.db(move |conn| {
+            let found = conn
+                .query_row(
+                    "DELETE FROM sign_in_attempts WHERE state_hash = ?1 \
+                     RETURNING nonce, code_verifier, return_to, expires_at",
+                    [state_hash],
+                    |r| {
+                        Ok((
+                            SignInAttempt {
+                                nonce: r.get(0)?,
+                                code_verifier: r.get(1)?,
+                                return_to: r.get(2)?,
+                            },
+                            r.get::<_, i64>(3)?,
+                        ))
+                    },
+                )
+                .optional()?;
+            Ok(found.and_then(|(attempt, expires_at)| (expires_at > now()).then_some(attempt)))
+        })
+        .await
     }
 
-    pub async fn login(
+    /// Finds or creates the account for a verified Google identity, refreshes its email
+    /// address and name, and starts a new session for it.
+    pub async fn sign_in_with_google(
         &self,
-        username: &str,
-        password: &str,
-    ) -> Result<(User, SessionToken), AccountsError> {
-        let username = username.trim().to_owned();
-        let found = self
-            .db(move |conn| {
-                Ok(conn
-                    .query_row(
-                        "SELECT id, username, created_at, password_hash FROM users WHERE username = ?1",
-                        [username],
-                        |r| Ok((User { id: r.get(0)?, username: r.get(1)?, created_at: time(r.get(2)?) }, r.get::<_, String>(3)?)),
-                    )
-                    .optional()?)
-            })
-            .await?;
-        let (user, hash) = match found {
-            Some((user, hash)) => (Some(user), Some(hash)),
-            None => (None, None),
-        };
-        if !self.verify(password.to_owned(), hash).await? {
-            return Err(AccountsError::InvalidCredentials);
+        identity: GoogleIdentity,
+    ) -> Result<(User, Arrival, SessionToken), AccountsError> {
+        let subject = identity.subject.trim().to_owned();
+        let email = identity.email.trim().to_owned();
+        let name = Some(validate::display_name(&identity.name))
+            .filter(|n| !n.is_empty())
+            .unwrap_or_else(|| email.clone());
+        if subject.is_empty()
+            || subject.len() > validate::SUBJECT_MAX
+            || !subject.bytes().all(|b| b.is_ascii_graphic())
+            || email.is_empty()
+            || email.len() > validate::EMAIL_MAX
+        {
+            return Err(AccountsError::Invalid(
+                "Google sent an account id or email address that cannot be used.".into(),
+            ));
         }
-        let user = user.ok_or(AccountsError::InvalidCredentials)?;
-        let token = self.start_session(user.id).await?;
-        Ok((user, token))
+        let token = SessionToken::generate()?;
+        let digest = token.digest();
+        let ttl = seconds(self.inner.config.session_ttl);
+        let (user, arrival) = self
+            .db(move |conn| {
+                let tx = conn.transaction()?;
+                let now = now();
+                let existing: Option<i64> = tx
+                    .query_row(
+                        "SELECT id FROM users WHERE google_sub = ?1",
+                        [&subject],
+                        |r| r.get(0),
+                    )
+                    .optional()?;
+                let arrival = if let Some(id) = existing {
+                    tx.execute(
+                        "UPDATE users SET email = ?1, name = ?2 WHERE id = ?3",
+                        params![email, name, id],
+                    )?;
+                    Arrival::Returning
+                } else {
+                    tx.execute(
+                        "INSERT INTO users (google_sub, email, name, created_at) VALUES (?1, ?2, ?3, ?4)",
+                        params![subject, email, name, now],
+                    )?;
+                    Arrival::New
+                };
+                let user = tx.query_row(
+                    "SELECT id, name, email, created_at FROM users WHERE google_sub = ?1",
+                    [&subject],
+                    user_row,
+                )?;
+                tx.execute("DELETE FROM sessions WHERE expires_at <= ?1", [now])?;
+                tx.execute(
+                    "INSERT INTO sessions (token_hash, user_id, created_at, expires_at) VALUES (?1, ?2, ?3, ?4)",
+                    params![digest, user.id, now, now.saturating_add(ttl)],
+                )?;
+                tx.commit()?;
+                Ok((user, arrival))
+            })
+            .await?;
+        Ok((user, arrival, token))
     }
 
     /// The account a session token belongs to, if the session is live.
@@ -432,10 +448,10 @@ impl Accounts {
         self.db(move |conn| {
             Ok(conn
                 .query_row(
-                    "SELECT u.id, u.username, u.created_at FROM sessions s JOIN users u ON u.id = s.user_id \
+                    "SELECT u.id, u.name, u.email, u.created_at FROM sessions s JOIN users u ON u.id = s.user_id \
                      WHERE s.token_hash = ?1 AND s.expires_at > ?2",
                     params![digest, now()],
-                    |r| Ok(User { id: r.get(0)?, username: r.get(1)?, created_at: time(r.get(2)?) }),
+                    user_row,
                 )
                 .optional()?)
         })
@@ -451,64 +467,8 @@ impl Accounts {
         .await
     }
 
-    async fn password_hash(&self, user_id: i64) -> Result<Option<String>, AccountsError> {
-        self.db(move |conn| {
-            Ok(conn
-                .query_row(
-                    "SELECT password_hash FROM users WHERE id = ?1",
-                    [user_id],
-                    |r| r.get(0),
-                )
-                .optional()?)
-        })
-        .await
-    }
-
-    /// Changes the password and signs out every other session, keeping `current`.
-    pub async fn change_password(
-        &self,
-        user: &User,
-        current_password: &str,
-        new_password: &str,
-        current: &SessionToken,
-    ) -> Result<(), AccountsError> {
-        if !self
-            .verify(
-                current_password.to_owned(),
-                self.password_hash(user.id).await?,
-            )
-            .await?
-        {
-            return Err(AccountsError::WrongPassword);
-        }
-        let new_password =
-            validate::password(new_password, &user.username).map_err(AccountsError::Invalid)?;
-        let hash = self.hash(new_password.to_owned()).await?;
-        let (user_id, keep) = (user.id, current.digest());
-        self.db(move |conn| {
-            let tx = conn.transaction()?;
-            tx.execute(
-                "UPDATE users SET password_hash = ?1 WHERE id = ?2",
-                params![hash, user_id],
-            )?;
-            tx.execute(
-                "DELETE FROM sessions WHERE user_id = ?1 AND token_hash <> ?2",
-                params![user_id, keep],
-            )?;
-            tx.commit()?;
-            Ok(())
-        })
-        .await
-    }
-
-    /// Deletes the account with its sessions and charts, after checking the password.
-    pub async fn delete_account(&self, user: &User, password: &str) -> Result<(), AccountsError> {
-        if !self
-            .verify(password.to_owned(), self.password_hash(user.id).await?)
-            .await?
-        {
-            return Err(AccountsError::WrongPassword);
-        }
+    /// Deletes the account with all its sessions and saved charts.
+    pub async fn delete_account(&self, user: &User) -> Result<(), AccountsError> {
         let user_id = user.id;
         self.db(move |conn| {
             conn.execute("DELETE FROM users WHERE id = ?1", [user_id])?;

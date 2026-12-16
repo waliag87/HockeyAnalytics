@@ -1,52 +1,13 @@
-//! Rules for what people may type: usernames, passwords, and saved-chart fields.
-//! Each rule returns the message shown to the person, written as guidance.
+//! Rules for what people may type in saved-chart fields, and for the profile details
+//! Google sends. Each chart rule returns the message shown to the person, written as
+//! guidance.
 
-pub const USERNAME_MIN: usize = 3;
-pub const USERNAME_MAX: usize = 32;
-/// NIST SP 800-63B: at least 8 characters, and allow at least 64.
-pub const PASSWORD_MIN: usize = 8;
-pub const PASSWORD_MAX: usize = 256;
 pub const TITLE_MAX: usize = 120;
 pub const QUERY_MAX: usize = 2_000;
-
-pub fn username(raw: &str) -> Result<&str, String> {
-    let name = raw.trim();
-    let len = name.chars().count();
-    let allowed = name
-        .chars()
-        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.'));
-    let starts_well = name
-        .chars()
-        .next()
-        .is_some_and(|c| c.is_ascii_alphanumeric());
-    if (USERNAME_MIN..=USERNAME_MAX).contains(&len) && allowed && starts_well {
-        Ok(name)
-    } else {
-        Err(format!(
-            "Choose a username of {USERNAME_MIN} to {USERNAME_MAX} characters, using letters, \
-             numbers, dots, dashes or underscores, and starting with a letter or number."
-        ))
-    }
-}
-
-/// Passwords are taken exactly as typed (no trimming), so what was chosen is what is checked.
-pub fn password<'a>(password: &'a str, username: &str) -> Result<&'a str, String> {
-    let len = password.chars().count();
-    if len < PASSWORD_MIN {
-        return Err(format!(
-            "Use a password of at least {PASSWORD_MIN} characters."
-        ));
-    }
-    if len > PASSWORD_MAX {
-        return Err(format!(
-            "Use a password of at most {PASSWORD_MAX} characters."
-        ));
-    }
-    if password.trim().eq_ignore_ascii_case(username.trim()) {
-        return Err("Use a password that is different from your username.".into());
-    }
-    Ok(password)
-}
+pub const NAME_MAX: usize = 100;
+pub const EMAIL_MAX: usize = 320;
+/// OpenID Connect caps the subject identifier at 255 ASCII characters.
+pub const SUBJECT_MAX: usize = 255;
 
 pub fn title(raw: &str) -> Result<String, String> {
     let title = raw.trim();
@@ -57,6 +18,18 @@ pub fn title(raw: &str) -> Result<String, String> {
         ));
     }
     Ok(title.to_owned())
+}
+
+/// A display name as shown in the page header: control characters removed, spaces
+/// collapsed, and cut to [`NAME_MAX`] characters. Empty when nothing is left.
+pub fn display_name(raw: &str) -> String {
+    raw.split(|c: char| c.is_whitespace() || c.is_control())
+        .filter(|word| !word.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ")
+        .chars()
+        .take(NAME_MAX)
+        .collect()
 }
 
 /// A chart's settings, as the query string of its studio URL without the leading `?`.
@@ -78,23 +51,13 @@ mod tests {
     use super::*;
 
     #[test]
-    fn usernames() {
-        assert_eq!(username("  jfresh_fan "), Ok("jfresh_fan"));
-        assert_eq!(username("a.b-c"), Ok("a.b-c"));
-        for bad in ["ab", "_leading", "has space", "émile", "", &"x".repeat(33)] {
-            assert!(username(bad).is_err(), "{bad}");
-        }
-    }
-
-    #[test]
-    fn passwords() {
-        assert!(password("correct horse", "sam").is_ok());
-        assert!(password("short", "sam").is_err());
-        assert!(password(&"p".repeat(PASSWORD_MAX + 1), "sam").is_err());
-        assert!(password("Samantha99", "samantha99").is_err());
-        // Length counts characters, not bytes.
-        assert!(password("ééééééé", "sam").is_err());
-        assert!(password("éééééééé", "sam").is_ok());
+    fn display_names() {
+        assert_eq!(display_name("  Sam \t Reinhart\n"), "Sam Reinhart");
+        assert_eq!(display_name("\u{7}"), "");
+        assert_eq!(
+            display_name(&"é".repeat(NAME_MAX + 5)).chars().count(),
+            NAME_MAX
+        );
     }
 
     #[test]

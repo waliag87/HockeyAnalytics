@@ -13,7 +13,7 @@ use iceplot_core::{
     SkaterRecord, SkaterStats, SourceAttribution, Standings, TeamCode, TeamInfo, TeamRecord,
     TeamStats,
 };
-use iceplot_server::accounts::{Accounts, AccountsConfig, HashCost};
+use iceplot_server::accounts::{Accounts, AccountsConfig};
 use iceplot_server::session::{AuthState, CookiePolicy};
 use iceplot_server::{AppConfig, AppState, Store, router};
 use pretty_assertions::assert_eq;
@@ -160,11 +160,7 @@ fn season_snapshot(year: u16) -> SeasonSnapshot {
 }
 
 fn app_with(dataset: Dataset, config: &AppConfig) -> axum::Router {
-    let accounts = Accounts::open_in_memory(AccountsConfig {
-        hash_cost: HashCost::INSECURE_FOR_TESTS,
-        ..AccountsConfig::default()
-    })
-    .unwrap();
+    let accounts = Accounts::open_in_memory(AccountsConfig::default()).unwrap();
     let cookie = CookiePolicy {
         secure: true,
         max_age: std::time::Duration::from_secs(60),
