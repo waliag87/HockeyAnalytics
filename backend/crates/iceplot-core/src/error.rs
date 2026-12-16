@@ -13,6 +13,10 @@ pub enum DomainError {
     InvalidPositionFilter(String),
     #[error("invalid team code `{0}`: expected a three-letter NHL abbreviation such as TOR")]
     InvalidTeamCode(String),
+    #[error("unknown game type `{0}`: expected regular or playoffs")]
+    InvalidGameType(String),
+    #[error("invalid date range: {0}")]
+    InvalidDateRange(String),
     #[error("unknown metric `{0}`")]
     UnknownMetric(String),
 }

@@ -14,6 +14,7 @@
 
 pub mod analytics;
 pub mod error;
+pub mod game;
 pub mod metrics;
 pub mod player;
 pub mod query;
@@ -24,6 +25,7 @@ pub mod stats;
 pub mod team;
 
 pub use error::DomainError;
+pub use game::{DateRange, GameType};
 pub use metrics::{Category, MetricDef, Polarity, SkaterMetric, TeamMetric, Unit};
 pub use player::{PlayerId, PlayerInfo, Position, PositionFilter, PositionGroup};
 pub use season::Season;

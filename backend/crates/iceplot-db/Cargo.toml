@@ -1,0 +1,33 @@
+[package]
+name = "iceplot-db"
+description = "PostgreSQL storage for Iceplot: schema, migrations, reads and writes"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+iceplot-core.workspace = true
+chrono.workspace = true
+deadpool-postgres = "0.15.0"
+sha2.workspace = true
+futures-util = { version = "0.3.34", default-features = false, features = ["std"] }
+thiserror.workspace = true
+tokio.workspace = true
+tokio-postgres = { version = "0.7.19", features = ["with-chrono-0_4"] }
+tracing.workspace = true
+bytes = "1.12.2"
+
+[features]
+# Disposable databases for tests (see `iceplot_db::testing`).
+testing = []
+
+[dev-dependencies]
+# The crate's own tests use its disposable databases.
+iceplot-db = { path = ".", features = ["testing"] }
+pretty_assertions.workspace = true
+tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
+
+[lints]
+workspace = true

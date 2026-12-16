@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/iceplot-core", "crates/iceplot-sources", "crates/iceplot-server"]
+members = ["crates/iceplot-core", "crates/iceplot-db", "crates/iceplot-sources", "crates/iceplot-server"]
 
 [workspace.package]
 version = "0.1.0"
