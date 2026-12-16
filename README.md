@@ -10,8 +10,8 @@ Percentile player cards and side-by-side player comparisons have their own pages
 Every chart downloads as a PNG (at a fixed social, phone or article size), an SVG or a
 CSV, comes with an accessible data table, and is fully described by its URL, so a copied
 link reproduces it exactly.
-With a free account (a username and a password, no email), charts can be saved to
-**My charts** and reopened later.
+People who sign in with their Google account can save charts to **My charts** and
+reopen them later. Iceplot has no passwords of its own.
 
 - **Back end:** Rust (axum) and PostgreSQL. It collects data from public sources into
   the database, computes rates, shares and percentiles, and serves a JSON API and the
@@ -46,9 +46,11 @@ Every command creates or updates the database schema itself (`iceplot migrate` d
 that, for deploy pipelines). Snapshot files written by earlier versions load with
 `iceplot import data/` (the source is read from each file).
 
-The server keeps accounts in `data/accounts.sqlite3` (see `--db`). Its session cookie
-is `Secure`; browsers accept that on `http://localhost` and `http://127.0.0.1`, but if
-yours drops it over plain HTTP during development, add `--insecure-cookies`.
+The server keeps accounts in `data/accounts.sqlite3` (see `--db`). Signing in needs a
+Google OAuth client (see [Sign in with Google](#sign-in-with-google)); without one the
+site works as before, minus saving charts. Its cookies are `Secure`; browsers accept
+that on `http://localhost` and `http://127.0.0.1`, but if yours drops them over plain
+HTTP during development, add `--insecure-cookies`.
 
 For front-end development, run `iceplot serve` on its own and `npm run dev` in
 `frontend/`; Vite proxies `/api` to `http://127.0.0.1:8080` (override with `ICEPLOT_API`).
@@ -69,9 +71,15 @@ With Docker: `docker compose up -d` runs PostgreSQL and the app on
 | `--source` | `ICEPLOT_SOURCE` | `moneypuck` | `moneypuck` or `nst` (see below) |
 | `--cache-dir` | `ICEPLOT_CACHE_DIR` | none | Cache raw downloads |
 | `--db` | `ICEPLOT_DB` | `data/accounts.sqlite3` | Accounts and saved charts (SQLite) |
-| `--insecure-cookies` | `ICEPLOT_INSECURE_COOKIES` | off | Send the session cookie over plain HTTP. Development only |
+| `--google-client-id` | `ICEPLOT_GOOGLE_CLIENT_ID` | none | Google OAuth client id. Sign-in is off until this, the secret and the public URL are set |
+| `--google-client-secret` | `ICEPLOT_GOOGLE_CLIENT_SECRET` | none | Google OAuth client secret (prefer the environment variable) |
+| `--public-url` | `ICEPLOT_PUBLIC_URL` | none | Where people reach the site, e.g. `https://iceplot.example`; Google returns them to `<public URL>/api/v1/auth/google/callback` |
+| `--insecure-cookies` | `ICEPLOT_INSECURE_COOKIES` | off | Send the session and sign-in cookies over plain HTTP. Development only |
 | `--trust-forwarded-for` | `ICEPLOT_TRUST_FORWARDED_FOR` | off | Rate-limit by the last `X-Forwarded-For` entry. Set only behind a reverse proxy |
-| `--client-attempts` | `ICEPLOT_CLIENT_ATTEMPTS` | `30` | Sign-in and sign-up attempts per client address per 15 minutes |
+| `--client-attempts` | `ICEPLOT_CLIENT_ATTEMPTS` | `30` | Sign-in attempts (trips to Google) per client address per 15 minutes |
+
+Boolean options take `true` or `false` in the environment (for example
+`ICEPLOT_INSECURE_COOKIES=true`).
 
 Logging follows `RUST_LOG` (for example `RUST_LOG=iceplot=debug`).
 
@@ -154,30 +162,87 @@ sheet from the "Edit chart" button. Links to
 the retired `/studio/scatter` and `/studio/leaderboard` pages redirect to the matching
 builder chart.
 
+## Sign in with Google
+
+Accounts come from Google: Iceplot stores no passwords and has no sign-up form. To turn
+sign-in on, create an OAuth client and give the server its id and secret.
+
+1. In [Google Cloud Console](https://console.cloud.google.com/), pick or create a
+   project, then open **APIs & Services → OAuth consent screen** (now called **Google
+   Auth Platform**). Set it up as an **External** app with the app name, a support
+   email and the site's domain. Iceplot only asks for the `openid`, `email` and
+   `profile` scopes, which need no verification by Google.
+2. Under **Credentials** (or **Clients**), choose **Create credentials → OAuth client
+   ID**, with application type **Web application**.
+3. Add these **Authorized redirect URIs**:
+   - `https://<your domain>/api/v1/auth/google/callback` for the live site;
+   - `http://localhost:8080/api/v1/auth/google/callback` for development.
+
+   No JavaScript origins are needed: the browser never talks to Google's APIs directly.
+4. Start the server with the client's details. The public URL must match the redirect
+   URI registered above, scheme and port included:
+
+   ```sh
+   export ICEPLOT_GOOGLE_CLIENT_ID=1234-abc.apps.googleusercontent.com
+   export ICEPLOT_GOOGLE_CLIENT_SECRET=...        # keep it out of shell history and git
+   export ICEPLOT_PUBLIC_URL=https://iceplot.example
+   iceplot serve
+   ```
+
+   For local development use `ICEPLOT_PUBLIC_URL=http://localhost:8080` and open the
+   site at `http://localhost:8080` (not 127.0.0.1, so it matches the registered URI).
+   With `npm run dev`, which forwards `/api` to the server, use
+   `http://localhost:5173` as the public URL and register that callback as well.
+
+If none of the three is set, the server starts with sign-in switched off: the two
+sign-in endpoints answer `503` (browsers are sent to the sign-in page, which says sign-in
+is unavailable) and everything else works. If only some are set, the server refuses to
+start.
+
+**What Iceplot stores about a person:** Google's account id for them (the OpenID
+Connect `sub`), their email address and their display name as Google reports them
+(refreshed at each sign-in), and when the account was created. Accounts are matched on
+the Google id only, so a changed email address still finds the same account. Iceplot
+never receives a Google password and keeps no Google access or refresh tokens. Deleting
+the account from the Account page removes all of it, with the saved charts.
+
+**How it works.** The server is a confidential OpenID Connect client using the
+authorization-code flow with PKCE (`S256`):
+
+1. `GET /api/v1/auth/google/start?return_to=/path` creates a random `state`, `nonce`
+   and PKCE verifier, stores them (with the return path) in the database for ten
+   minutes under a hash of `state`, sets a ten-minute `__Host-` cookie holding `state`,
+   and redirects to Google with `scope=openid email profile` and
+   `prompt=select_account`.
+2. Google redirects back to `GET /api/v1/auth/google/callback?code&state`. The `state`
+   must match the browser's cookie, and is consumed so it works once. The server
+   exchanges the code (with the verifier and client secret), checks the ID token's RS256
+   signature against Google's published keys (cached, and fetched again when a token
+   names an unknown key), its issuer, audience, expiry, nonce and `email_verified`, then
+   starts a session and redirects to `return_to`.
+3. `return_to` must be a path on this site (one leading `/`, not `//` or `/\`);
+   anything else becomes `/`. Failures redirect to
+   `/sign-in?error=cancelled|failed|unavailable|limited`, never to a raw error page.
+
 ## Accounts and saved charts
 
 A saved chart is its page and its URL query string, so it reopens exactly as it was
 saved. Saving the same settings again renames the existing entry instead of adding a
 duplicate. An account holds up to 500 charts.
 
-- **Passwords** are hashed with Argon2id at OWASP's recommended cost (19 MiB, 2 passes),
-  must be 8 to 256 characters and may not equal the username. Signing in with an unknown
-  username takes as long as with a wrong password, so responses do not reveal which
-  usernames exist.
 - **Sessions** are random 256-bit tokens in a `__Host-` cookie that is `HttpOnly`,
   `Secure` and `SameSite=Lax`, valid for 30 days. The database stores only their
-  SHA-256. Changing the password signs out every other session.
+  SHA-256.
 - **Cross-site requests.** Writes that a browser labels as cross-site (by
   `Sec-Fetch-Site`, or an `Origin` that does not match `Host`) are refused with `403`.
-  Account routes send no CORS headers, accept only JSON bodies of at most 16 KiB, and
-  are never cached (`Cache-Control: no-store`).
-- **Rate limits.** 30 sign-in or sign-up attempts per client address and 10 sign-in
-  attempts per username in each 15 minutes; past that, `429` with `Retry-After`.
+  (The sign-in `GET`s pass, because Google's redirect back is cross-site; the
+  one-time `state` bound to the browser protects them instead.) Account routes send no
+  CORS headers, accept only JSON bodies of at most 16 KiB, and are never cached
+  (`Cache-Control: no-store`).
+- **Rate limits.** 30 sign-in attempts per client address in each 15 minutes; past
+  that, the sign-in page explains the wait (`429` with `Retry-After` for API clients).
 - **Privacy.** Another account's chart behaves exactly like one that does not exist
   (`404`). Deleting an account deletes its sessions and charts.
-
-There is no email address, so there is no password reset: an account whose password is
-forgotten cannot be recovered.
 
 ## Storage
 
@@ -228,12 +293,11 @@ Account endpoints use the session cookie and JSON bodies:
 
 | Endpoint | Purpose |
 | --- | --- |
-| `POST /api/v1/auth/register` | `{username, password}`: create an account and sign in (`201`) |
-| `POST /api/v1/auth/login` | `{username, password}`: sign in |
+| `GET /api/v1/auth/google/start` | `return_to`: a browser navigation that redirects to Google (`302`) |
+| `GET /api/v1/auth/google/callback` | Where Google sends the browser back; signs in and redirects to `return_to` (`302`) |
 | `POST /api/v1/auth/logout` | Sign out (`204`) |
-| `GET /api/v1/auth/me` | The signed-in account, or `401` |
-| `PUT /api/v1/auth/password` | `{currentPassword, newPassword}` (`204`) |
-| `DELETE /api/v1/auth/me` | `{password}`: delete the account and its charts (`204`) |
+| `GET /api/v1/auth/me` | The signed-in account, `{id, name, email}`, or `401` |
+| `DELETE /api/v1/auth/me` | Delete the account and its charts (`204`) |
 | `GET /api/v1/charts` | `{charts: [...]}`, most recently saved first |
 | `POST /api/v1/charts` | `{kind, title, query}`: `201` when new, `200` when those settings were already saved |
 | `PATCH /api/v1/charts/{id}` | `{title}`: rename |
@@ -255,10 +319,10 @@ The studio targets WCAG 2.2 AA:
   pattern. Skip link, visible focus, focus moved to the page on navigation, 44 px targets,
   reflow down to 320 px, reduced-motion and forced-colours support, and light and dark
   themes.
-- Sign-in and account forms use visible labels, `autocomplete` hints for password
-  managers, a "Show password" toggle, errors linked to their fields, and a summary that
-  takes focus when a request fails. Renaming and deleting saved charts happen in place,
-  with focus returned to a sensible control afterwards.
+- Forms use visible labels, errors linked to their fields, and a summary that takes
+  focus when a request fails; a sign-in that comes back with an error explains it in an
+  alert that takes focus. Renaming and deleting saved charts, and deleting the account,
+  happen in place, with focus returned to a sensible control afterwards.
 - axe runs in the component tests and again in Playwright against every page in both
   themes, with colour contrast included.
 
@@ -286,9 +350,12 @@ npm run e2e
 
 `npm run e2e` starts `../backend/target/release/iceplot` itself (override with
 `ICEPLOT_BIN`, `E2E_PORT` and `E2E_DB`), with a fresh accounts database
-in the system temporary folder for each run. CI (`.github/workflows/ci.yml`) runs all of
-the above against a PostgreSQL service, ingesting one season with a weekly download
-cache, and checks that the Docker
+in the system temporary folder for each run. Sign-in goes through a stand-in for Google
+(`tests/e2e/oidc-provider.ts`, on `E2E_OIDC_PORT`, default 4179), which the server is
+pointed at with test-only overrides (`ICEPLOT_GOOGLE_AUTH_URL`, `ICEPLOT_GOOGLE_TOKEN_URL`,
+`ICEPLOT_GOOGLE_JWKS_URL` and `ICEPLOT_GOOGLE_ISSUER`; never set them in production), so
+the browser makes the real round trip. CI (`.github/workflows/ci.yml`) runs all of
+the above against a PostgreSQL service, ingesting one season with a weekly download cache, and checks that the Docker
 image builds.
 
 ### Layout
@@ -298,7 +365,7 @@ backend/
   crates/iceplot-core      domain types, metric definitions, percentiles, queries (no I/O)
   crates/iceplot-sources   polite HTTP client; MoneyPuck, NHL and Natural Stat Trick readers; saved-page import
   crates/iceplot-db        PostgreSQL schema, migrations, atomic loads and snapshot reads
-  crates/iceplot-server    axum API, statistics cache, accounts (SQLite), ingest and refresh, the `iceplot` CLI
+  crates/iceplot-server    axum API, statistics cache, Sign in with Google, accounts (SQLite), ingest and refresh, the `iceplot` CLI
 frontend/
   src/api                  typed API client and TanStack Query hooks
   src/builder              chart builder: URL spec, formulas, chart models, the five chart types
