@@ -15,7 +15,7 @@ use iceplot_core::{
 };
 use iceplot_db::testing::TestDb;
 use iceplot_db::{Db, Game, GameLogs, SkaterGame};
-use iceplot_server::accounts::{Accounts, AccountsConfig, HashCost};
+use iceplot_server::accounts::{Accounts, AccountsConfig};
 use iceplot_server::session::{AuthState, CookiePolicy};
 use iceplot_server::{AppConfig, AppState, Stats, router};
 use pretty_assertions::assert_eq;
@@ -176,11 +176,7 @@ async fn app_with(snapshots: &[SeasonSnapshot], config: &AppConfig) -> Fixture {
             .await
             .unwrap();
     }
-    let accounts = Accounts::open_in_memory(AccountsConfig {
-        hash_cost: HashCost::INSECURE_FOR_TESTS,
-        ..AccountsConfig::default()
-    })
-    .unwrap();
+    let accounts = Accounts::open_in_memory(AccountsConfig::default()).unwrap();
     let cookie = CookiePolicy {
         secure: true,
         max_age: std::time::Duration::from_secs(60),
@@ -790,11 +786,7 @@ async fn new_loads_show_up_with_a_new_etag() {
         .write_season("moneypuck", GameType::Regular, &season_snapshot(2023))
         .await
         .unwrap();
-    let accounts = Accounts::open_in_memory(AccountsConfig {
-        hash_cost: HashCost::INSECURE_FOR_TESTS,
-        ..AccountsConfig::default()
-    })
-    .unwrap();
+    let accounts = Accounts::open_in_memory(AccountsConfig::default()).unwrap();
     let stats = Stats::new(test.db.clone()).with_recheck(std::time::Duration::from_secs(3600));
     let app = router(
         AppState {

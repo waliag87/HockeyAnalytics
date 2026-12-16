@@ -1,183 +1,36 @@
 #![allow(clippy::unwrap_used)]
-//! Accounts and saved charts through the full router: cookies, CSRF defence,
-//! rate limits, privacy between accounts and response headers.
+//! Accounts and saved charts through the full router: sessions, CSRF defence,
+//! privacy between accounts and response headers. Sessions are seeded through the
+//! database here; `google_sign_in.rs` covers how people actually sign in.
 
-use std::time::Duration;
+mod support;
 
-use axum::body::Body;
-use axum::http::{HeaderMap, Method, Request, StatusCode, header};
-use http_body_util::BodyExt;
-use iceplot_db::Db;
-use iceplot_server::accounts::{Accounts, AccountsConfig, HashCost};
-use iceplot_server::session::{AuthState, CookiePolicy};
-use iceplot_server::{AppConfig, AppState, Stats, router};
+use axum::http::{Method, StatusCode, header};
 use pretty_assertions::assert_eq;
-use serde_json::{Value, json};
-use tower::ServiceExt;
-
-const COOKIE: &str = "__Host-iceplot_session";
-
-fn app() -> axum::Router {
-    let accounts = Accounts::open_in_memory(AccountsConfig {
-        hash_cost: HashCost::INSECURE_FOR_TESTS,
-        ..AccountsConfig::default()
-    })
-    .unwrap();
-    let cookie = CookiePolicy {
-        secure: true,
-        max_age: Duration::from_secs(3600),
-    };
-    router(
-        AppState {
-            // Account routes never touch statistics; this pool never connects.
-            stats: Stats::new(Db::connect("postgres://unused@127.0.0.1:1/unused", 1).unwrap()),
-            auth: AuthState::new(accounts, cookie),
-        },
-        &AppConfig::default(),
-    )
-}
-
-struct Reply {
-    status: StatusCode,
-    headers: HeaderMap,
-    body: Value,
-}
-
-impl Reply {
-    /// The session cookie's `name=value` pair from `Set-Cookie`, ready to send back.
-    fn session(&self) -> String {
-        let set = self.headers[header::SET_COOKIE].to_str().unwrap();
-        set.split(';').next().unwrap().to_owned()
-    }
-}
-
-struct Call<'a> {
-    method: Method,
-    uri: &'a str,
-    body: Option<Value>,
-    cookie: Option<&'a str>,
-    headers: Vec<(&'static str, &'a str)>,
-}
-
-fn call(method: Method, uri: &str) -> Call<'_> {
-    Call {
-        method,
-        uri,
-        body: None,
-        cookie: None,
-        headers: Vec::new(),
-    }
-}
-
-impl<'a> Call<'a> {
-    fn json(mut self, body: Value) -> Self {
-        self.body = Some(body);
-        self
-    }
-    fn cookie(mut self, cookie: &'a str) -> Self {
-        self.cookie = Some(cookie);
-        self
-    }
-    fn header(mut self, name: &'static str, value: &'a str) -> Self {
-        self.headers.push((name, value));
-        self
-    }
-    async fn send(self, app: &axum::Router) -> Reply {
-        let mut request = Request::builder().method(self.method).uri(self.uri);
-        if let Some(cookie) = self.cookie {
-            request = request.header(header::COOKIE, cookie);
-        }
-        for (name, value) in self.headers {
-            request = request.header(name, value);
-        }
-        let body = match self.body {
-            Some(value) => {
-                request = request.header(header::CONTENT_TYPE, "application/json");
-                Body::from(value.to_string())
-            }
-            None => Body::empty(),
-        };
-        let response = app
-            .clone()
-            .oneshot(request.body(body).unwrap())
-            .await
-            .unwrap();
-        let status = response.status();
-        let headers = response.headers().clone();
-        let bytes = response.into_body().collect().await.unwrap().to_bytes();
-        let body = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
-        Reply {
-            status,
-            headers,
-            body,
-        }
-    }
-}
-
-async fn register(app: &axum::Router, username: &str) -> String {
-    let reply = call(Method::POST, "/api/v1/auth/register")
-        .json(json!({ "username": username, "password": "goals are good" }))
-        .send(app)
-        .await;
-    assert_eq!(reply.status, StatusCode::CREATED, "{}", reply.body);
-    reply.session()
-}
+use serde_json::json;
+use support::{SESSION as COOKIE, app, call, session_for};
 
 #[tokio::test]
-async fn registering_signs_in_with_a_hardened_cookie() {
-    let app = app();
-    let reply = call(Method::POST, "/api/v1/auth/register")
-        .json(json!({ "username": "sam", "password": "goals are good" }))
-        .send(&app)
-        .await;
-    assert_eq!(reply.status, StatusCode::CREATED);
-    assert_eq!(reply.body["username"], "sam");
-    assert!(reply.body["createdAt"].is_string());
-    assert!(reply.body.get("id").is_none());
-    assert!(reply.body.get("passwordHash").is_none());
-    let set = reply.headers[header::SET_COOKIE].to_str().unwrap();
-    assert!(set.starts_with(&format!("{COOKIE}=")), "{set}");
-    for attribute in [
-        "Path=/",
-        "HttpOnly",
-        "SameSite=Lax",
-        "Secure",
-        "Max-Age=3600",
-    ] {
-        assert!(set.contains(attribute), "{attribute} missing from {set}");
-    }
-    assert_eq!(reply.headers[header::CACHE_CONTROL], "no-store");
-
+async fn me_shows_the_signed_in_account_and_nothing_more() {
+    let (app, accounts) = app();
+    let session = session_for(&accounts, "1001").await;
     let me = call(Method::GET, "/api/v1/auth/me")
-        .cookie(&reply.session())
+        .cookie(&session)
         .send(&app)
         .await;
     assert_eq!(me.status, StatusCode::OK);
-    assert_eq!(me.body["username"], "sam");
+    assert_eq!(me.headers[header::CACHE_CONTROL], "no-store");
+    assert_eq!(
+        me.body,
+        json!({ "id": me.body["id"], "name": "Fan 1001", "email": "1001@example.com" })
+    );
+    assert!(me.body["id"].is_i64());
 }
 
 #[tokio::test]
-async fn signs_in_and_out() {
-    let app = app();
-    register(&app, "sam").await;
-    let wrong = call(Method::POST, "/api/v1/auth/login")
-        .json(json!({ "username": "sam", "password": "nope nope nope" }))
-        .send(&app)
-        .await;
-    assert_eq!(wrong.status, StatusCode::UNAUTHORIZED);
-    assert_eq!(
-        wrong.headers[header::CONTENT_TYPE],
-        "application/problem+json"
-    );
-    assert!(wrong.headers.get(header::SET_COOKIE).is_none());
-
-    let login = call(Method::POST, "/api/v1/auth/login")
-        .json(json!({ "username": "SAM", "password": "goals are good" }))
-        .send(&app)
-        .await;
-    assert_eq!(login.status, StatusCode::OK);
-    let session = login.session();
-
+async fn signs_out() {
+    let (app, accounts) = app();
+    let session = session_for(&accounts, "1001").await;
     let logout = call(Method::POST, "/api/v1/auth/logout")
         .cookie(&session)
         .send(&app)
@@ -194,6 +47,7 @@ async fn signs_in_and_out() {
         .send(&app)
         .await;
     assert_eq!(me.status, StatusCode::UNAUTHORIZED);
+    assert_eq!(me.headers[header::CONTENT_TYPE], "application/problem+json");
 
     // Signing out twice is harmless.
     let again = call(Method::POST, "/api/v1/auth/logout").send(&app).await;
@@ -201,34 +55,36 @@ async fn signs_in_and_out() {
 }
 
 #[tokio::test]
-async fn explains_registration_problems() {
-    let app = app();
-    register(&app, "sam").await;
-    let taken = call(Method::POST, "/api/v1/auth/register")
-        .json(json!({ "username": "Sam", "password": "goals are good" }))
+async fn the_password_routes_are_gone() {
+    let (app, accounts) = app();
+    let session = session_for(&accounts, "1001").await;
+    let body = json!({ "username": "sam", "password": "goals are good" });
+    for (verb, uri) in [
+        (Method::POST, "/api/v1/auth/register"),
+        (Method::POST, "/api/v1/auth/login"),
+        (Method::PUT, "/api/v1/auth/password"),
+    ] {
+        let reply = call(verb.clone(), uri)
+            .cookie(&session)
+            .json(body.clone())
+            .send(&app)
+            .await;
+        assert_eq!(reply.status, StatusCode::NOT_FOUND, "{verb} {uri}");
+    }
+    let reply = call(Method::POST, "/api/v1/auth/me")
+        .cookie(&session)
+        .json(body)
         .send(&app)
         .await;
-    assert_eq!(taken.status, StatusCode::CONFLICT);
-    assert!(taken.body["detail"].as_str().unwrap().contains("taken"));
-
-    let weak = call(Method::POST, "/api/v1/auth/register")
-        .json(json!({ "username": "new", "password": "short" }))
-        .send(&app)
-        .await;
-    assert_eq!(weak.status, StatusCode::BAD_REQUEST);
-    assert!(weak.body["detail"].as_str().unwrap().contains("at least 8"));
-
-    let extra = call(Method::POST, "/api/v1/auth/register")
-        .json(json!({ "username": "new", "password": "goals are good", "admin": true }))
-        .send(&app)
-        .await;
-    assert_eq!(extra.status, StatusCode::BAD_REQUEST);
+    assert_eq!(reply.status, StatusCode::METHOD_NOT_ALLOWED);
 }
 
 #[tokio::test]
 async fn requires_json_bodies() {
-    let app = app();
-    let form = call(Method::POST, "/api/v1/auth/login")
+    let (app, accounts) = app();
+    let session = session_for(&accounts, "1001").await;
+    let form = call(Method::POST, "/api/v1/charts")
+        .cookie(&session)
         .header("content-type", "application/x-www-form-urlencoded")
         .send(&app)
         .await;
@@ -241,8 +97,8 @@ async fn requires_json_bodies() {
 
 #[tokio::test]
 async fn refuses_cross_site_writes() {
-    let app = app();
-    let session = register(&app, "sam").await;
+    let (app, accounts) = app();
+    let session = session_for(&accounts, "1001").await;
     let forged = call(Method::POST, "/api/v1/charts")
         .cookie(&session)
         .header("sec-fetch-site", "cross-site")
@@ -269,7 +125,7 @@ async fn refuses_cross_site_writes() {
 
 #[tokio::test]
 async fn account_routes_offer_no_cross_origin_access() {
-    let app = app();
+    let (app, _) = app();
     let preflight = call(Method::OPTIONS, "/api/v1/charts")
         .header("origin", "https://evil.example")
         .header("access-control-request-method", "POST")
@@ -291,8 +147,8 @@ async fn account_routes_offer_no_cross_origin_access() {
 
 #[tokio::test]
 async fn saves_lists_renames_and_deletes_charts() {
-    let app = app();
-    let session = register(&app, "sam").await;
+    let (app, accounts) = app();
+    let session = session_for(&accounts, "1001").await;
     let chart = json!({ "kind": "scatter", "title": "Shooters", "query": "x=ixg&y=goals" });
 
     let created = call(Method::POST, "/api/v1/charts")
@@ -349,8 +205,8 @@ async fn saves_lists_renames_and_deletes_charts() {
 
 #[tokio::test]
 async fn rejects_unknown_chart_kinds_and_bad_settings() {
-    let app = app();
-    let session = register(&app, "sam").await;
+    let (app, accounts) = app();
+    let session = session_for(&accounts, "1001").await;
     for body in [
         json!({ "kind": "pie", "title": "Nope", "query": "" }),
         json!({ "kind": "card", "title": "", "query": "" }),
@@ -367,7 +223,7 @@ async fn rejects_unknown_chart_kinds_and_bad_settings() {
 
 #[tokio::test]
 async fn charts_need_a_session_and_stay_private() {
-    let app = app();
+    let (app, accounts) = app();
     let anonymous = call(Method::GET, "/api/v1/charts").send(&app).await;
     assert_eq!(anonymous.status, StatusCode::UNAUTHORIZED);
     let forged = call(Method::GET, "/api/v1/charts")
@@ -376,7 +232,7 @@ async fn charts_need_a_session_and_stay_private() {
         .await;
     assert_eq!(forged.status, StatusCode::UNAUTHORIZED);
     // The insecure cookie name is ignored when cookies are secure.
-    let owner = register(&app, "owner").await;
+    let owner = session_for(&accounts, "1001").await;
     let token = owner.split_once('=').unwrap().1;
     let renamed = call(Method::GET, "/api/v1/charts")
         .cookie(&format!("iceplot_session={token}"))
@@ -390,7 +246,7 @@ async fn charts_need_a_session_and_stay_private() {
         .send(&app)
         .await;
     let uri = format!("/api/v1/charts/{}", saved.body["id"]);
-    let other = register(&app, "other").await;
+    let other = session_for(&accounts, "2002").await;
     let list = call(Method::GET, "/api/v1/charts")
         .cookie(&other)
         .send(&app)
@@ -407,59 +263,17 @@ async fn charts_need_a_session_and_stay_private() {
 }
 
 #[tokio::test]
-async fn changes_the_password_and_signs_out_elsewhere() {
-    let app = app();
-    let here = register(&app, "sam").await;
-    let elsewhere = call(Method::POST, "/api/v1/auth/login")
-        .json(json!({ "username": "sam", "password": "goals are good" }))
-        .send(&app)
-        .await
-        .session();
-
-    let wrong = call(Method::PUT, "/api/v1/auth/password")
-        .cookie(&here)
-        .json(json!({ "currentPassword": "not it at all", "newPassword": "a new password" }))
-        .send(&app)
-        .await;
-    assert_eq!(wrong.status, StatusCode::BAD_REQUEST);
-
-    let changed = call(Method::PUT, "/api/v1/auth/password")
-        .cookie(&here)
-        .json(json!({ "currentPassword": "goals are good", "newPassword": "a new password" }))
-        .send(&app)
-        .await;
-    assert_eq!(changed.status, StatusCode::NO_CONTENT);
-    assert_eq!(
-        call(Method::GET, "/api/v1/auth/me")
-            .cookie(&here)
-            .send(&app)
-            .await
-            .status,
-        StatusCode::OK
-    );
-    assert_eq!(
-        call(Method::GET, "/api/v1/auth/me")
-            .cookie(&elsewhere)
-            .send(&app)
-            .await
-            .status,
-        StatusCode::UNAUTHORIZED
-    );
-}
-
-#[tokio::test]
-async fn deletes_the_account_after_confirming_the_password() {
-    let app = app();
-    let session = register(&app, "sam").await;
-    let refused = call(Method::DELETE, "/api/v1/auth/me")
+async fn deletes_the_account_with_its_charts_and_sessions() {
+    let (app, accounts) = app();
+    let session = session_for(&accounts, "1001").await;
+    let elsewhere = session_for(&accounts, "1001").await;
+    call(Method::POST, "/api/v1/charts")
         .cookie(&session)
-        .json(json!({ "password": "wrong" }))
+        .json(json!({ "kind": "card", "title": "Mine", "query": "player=1" }))
         .send(&app)
         .await;
-    assert_eq!(refused.status, StatusCode::BAD_REQUEST);
     let deleted = call(Method::DELETE, "/api/v1/auth/me")
         .cookie(&session)
-        .json(json!({ "password": "goals are good" }))
         .send(&app)
         .await;
     assert_eq!(deleted.status, StatusCode::NO_CONTENT);
@@ -469,44 +283,32 @@ async fn deletes_the_account_after_confirming_the_password() {
             .unwrap()
             .contains("Max-Age=0")
     );
-    let login = call(Method::POST, "/api/v1/auth/login")
-        .json(json!({ "username": "sam", "password": "goals are good" }))
-        .send(&app)
-        .await;
-    assert_eq!(login.status, StatusCode::UNAUTHORIZED);
-}
-
-#[tokio::test]
-async fn limits_repeated_sign_in_attempts() {
-    let app = app();
-    register(&app, "sam").await;
-    let mut last = StatusCode::OK;
-    for _ in 0..11 {
-        last = call(Method::POST, "/api/v1/auth/login")
-            .json(json!({ "username": "sam", "password": "guessing badly" }))
+    for cookie in [&session, &elsewhere] {
+        let me = call(Method::GET, "/api/v1/auth/me")
+            .cookie(cookie)
             .send(&app)
-            .await
-            .status;
+            .await;
+        assert_eq!(me.status, StatusCode::UNAUTHORIZED);
     }
-    assert_eq!(last, StatusCode::TOO_MANY_REQUESTS);
-    let blocked = call(Method::POST, "/api/v1/auth/login")
-        .json(json!({ "username": "Sam", "password": "goals are good" }))
+    // Signing in with the same Google account later starts afresh.
+    let fresh = session_for(&accounts, "1001").await;
+    let list = call(Method::GET, "/api/v1/charts")
+        .cookie(&fresh)
         .send(&app)
         .await;
-    assert_eq!(blocked.status, StatusCode::TOO_MANY_REQUESTS);
-    let wait: u64 = blocked.headers[header::RETRY_AFTER]
-        .to_str()
-        .unwrap()
-        .parse()
-        .unwrap();
-    assert!((1..=900).contains(&wait));
+    assert_eq!(list.body["charts"], json!([]));
+    // Deleting needs a session.
+    let anonymous = call(Method::DELETE, "/api/v1/auth/me").send(&app).await;
+    assert_eq!(anonymous.status, StatusCode::UNAUTHORIZED);
 }
 
 #[tokio::test]
 async fn rejects_oversized_bodies() {
-    let app = app();
-    let reply = call(Method::POST, "/api/v1/auth/register")
-        .json(json!({ "username": "sam", "password": "x".repeat(20_000) }))
+    let (app, accounts) = app();
+    let session = session_for(&accounts, "1001").await;
+    let reply = call(Method::POST, "/api/v1/charts")
+        .cookie(&session)
+        .json(json!({ "kind": "card", "title": "x".repeat(20_000), "query": "" }))
         .send(&app)
         .await;
     assert_eq!(reply.status, StatusCode::PAYLOAD_TOO_LARGE);

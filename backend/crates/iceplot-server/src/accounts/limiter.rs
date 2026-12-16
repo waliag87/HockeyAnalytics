@@ -1,11 +1,11 @@
-//! A small fixed-window rate limiter for sign-in and sign-up attempts.
+//! A small fixed-window rate limiter for sign-in attempts.
 
 use std::collections::HashMap;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 /// Allows `limit` attempts per key in each `window`. Keys are cheap strings such as
-/// `ip:203.0.113.9` or `user:sam`. Memory is bounded: stale windows are dropped once
+/// `ip:203.0.113.9`. Memory is bounded: stale windows are dropped once
 /// the table grows past `MAX_KEYS`.
 #[derive(Debug)]
 pub struct RateLimiter {
@@ -51,14 +51,6 @@ impl RateLimiter {
         entry.1 += 1;
         Ok(())
     }
-
-    /// Forgets a key, for example after a successful sign-in.
-    pub fn reset(&self, key: &str) {
-        self.windows
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .remove(key);
-    }
 }
 
 #[cfg(test)]
@@ -83,15 +75,6 @@ mod tests {
         assert_eq!(limiter.hit_at("k", t0), Ok(()));
         assert!(limiter.hit_at("k", t0).is_err());
         assert_eq!(limiter.hit_at("k", t0 + Duration::from_secs(60)), Ok(()));
-    }
-
-    #[test]
-    fn reset_clears_a_key() {
-        let limiter = RateLimiter::new(1, Duration::from_secs(60));
-        assert_eq!(limiter.hit("k"), Ok(()));
-        assert!(limiter.hit("k").is_err());
-        limiter.reset("k");
-        assert_eq!(limiter.hit("k"), Ok(()));
     }
 
     #[test]

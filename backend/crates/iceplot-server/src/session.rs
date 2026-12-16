@@ -1,6 +1,9 @@
 //! Browser sessions: the cookie that carries a [`SessionToken`], the [`SignedIn`]
 //! extractor that resolves it to an account, and protection against cross-site
 //! request forgery.
+//!
+//! Sign-in itself happens at Google (see [`crate::google`] and
+//! [`crate::routes::auth`]); once it succeeds, the session works exactly as before.
 
 use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
@@ -13,6 +16,7 @@ use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 
 use crate::accounts::{Accounts, RateLimiter, SessionToken, User};
+use crate::google::{Challenge, Google};
 use crate::{ApiError, AppState};
 
 /// Everything the account routes need beyond the database.
@@ -20,20 +24,18 @@ use crate::{ApiError, AppState};
 pub struct AuthState {
     pub accounts: Accounts,
     pub cookie: CookiePolicy,
-    /// Sign-in and sign-up attempts per client address.
+    /// Sign in with Google, when it is configured. Without it the sign-in endpoints
+    /// answer `503`, while sessions, sign-out and saved charts keep working.
+    pub google: Option<Arc<Google>>,
+    /// Sign-in attempts (visits to Google) per client address.
     pub per_client: Arc<RateLimiter>,
-    /// Failed sign-ins per username, so one account cannot be guessed at from many
-    /// addresses.
-    pub per_username: Arc<RateLimiter>,
     /// Take the client address from the last `X-Forwarded-For` entry, which the
     /// reverse proxy in front of the server appends. Only safe behind such a proxy.
     pub trust_forwarded_for: bool,
 }
 
-/// Sign-in and sign-up attempts allowed per client address in each window.
+/// Sign-in attempts allowed per client address in each window.
 pub const DEFAULT_CLIENT_ATTEMPTS: u32 = 30;
-/// Sign-in attempts allowed per username in each window.
-pub const USERNAME_ATTEMPTS: u32 = 10;
 pub const ATTEMPT_WINDOW: Duration = Duration::from_secs(15 * 60);
 
 impl AuthState {
@@ -41,13 +43,22 @@ impl AuthState {
         Self {
             accounts,
             cookie,
+            google: None,
             trust_forwarded_for: false,
             per_client: Arc::new(RateLimiter::new(DEFAULT_CLIENT_ATTEMPTS, ATTEMPT_WINDOW)),
-            per_username: Arc::new(RateLimiter::new(USERNAME_ATTEMPTS, ATTEMPT_WINDOW)),
         }
     }
 
-    /// Changes how many attempts one client address may make per window.
+    /// Turns on Sign in with Google.
+    #[must_use]
+    pub fn with_google(self, google: Google) -> Self {
+        Self {
+            google: Some(Arc::new(google)),
+            ..self
+        }
+    }
+
+    /// Changes how many sign-in attempts one client address may make per window.
     #[must_use]
     pub fn with_client_attempts(self, attempts: u32) -> Self {
         Self {
@@ -57,10 +68,11 @@ impl AuthState {
     }
 }
 
-/// How the session cookie is sent.
+/// How the session cookie, and the short-lived cookie that ties a sign-in attempt to
+/// the browser that started it, are sent.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CookiePolicy {
-    /// Send the cookie only over HTTPS. Off only for plain-HTTP development.
+    /// Send the cookies only over HTTPS. Off only for plain-HTTP development.
     pub secure: bool,
     pub max_age: Duration,
 }
@@ -76,34 +88,62 @@ impl CookiePolicy {
         }
     }
 
-    fn header(self, value: &str, max_age: u64) -> HeaderValue {
+    /// The cookie holding a sign-in attempt's `state` while the browser is at Google.
+    pub const fn attempt_name(self) -> &'static str {
+        if self.secure {
+            "__Host-iceplot_signin"
+        } else {
+            "iceplot_signin"
+        }
+    }
+
+    /// `SameSite=Lax` still sends the cookies on the top-level `GET` navigation back
+    /// from Google, while keeping them off cross-site subrequests and form posts.
+    fn header(self, name: &str, value: &str, max_age: u64) -> HeaderValue {
         let secure = if self.secure { "; Secure" } else { "" };
-        let cookie = format!(
-            "{}={value}; Path=/; Max-Age={max_age}; HttpOnly; SameSite=Lax{secure}",
-            self.name()
-        );
-        // Tokens are hex and the name is fixed, so the header is always valid.
+        let cookie =
+            format!("{name}={value}; Path=/; Max-Age={max_age}; HttpOnly; SameSite=Lax{secure}");
+        // Values are hex and names are fixed, so the header is always valid.
         HeaderValue::from_str(&cookie).unwrap_or_else(|_| HeaderValue::from_static(""))
     }
 
     pub fn set(self, token: &SessionToken) -> HeaderValue {
-        self.header(token.as_str(), self.max_age.as_secs())
+        self.header(self.name(), token.as_str(), self.max_age.as_secs())
     }
 
     pub fn clear(self) -> HeaderValue {
-        self.header("", 0)
+        self.header(self.name(), "", 0)
     }
 
-    /// The session token from a request's `Cookie` headers, if well formed.
-    pub fn token(self, headers: &HeaderMap) -> Option<SessionToken> {
+    pub fn set_attempt(self, state: &str, max_age: Duration) -> HeaderValue {
+        self.header(self.attempt_name(), state, max_age.as_secs())
+    }
+
+    pub fn clear_attempt(self) -> HeaderValue {
+        self.header(self.attempt_name(), "", 0)
+    }
+
+    fn read<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {
         headers
             .get_all(header::COOKIE)
             .iter()
             .filter_map(|v| v.to_str().ok())
             .flat_map(|v| v.split(';'))
             .filter_map(|pair| pair.trim().split_once('='))
-            .find(|(name, _)| *name == self.name())
-            .and_then(|(_, value)| SessionToken::parse(value))
+            .find(|(found, _)| *found == name)
+            .map(|(_, value)| value)
+    }
+
+    /// The session token from a request's `Cookie` headers, if well formed.
+    pub fn token(self, headers: &HeaderMap) -> Option<SessionToken> {
+        Self::read(headers, self.name()).and_then(SessionToken::parse)
+    }
+
+    /// The sign-in attempt's `state` from a request's `Cookie` headers, if well formed.
+    pub fn attempt(self, headers: &HeaderMap) -> Option<String> {
+        Self::read(headers, self.attempt_name())
+            .filter(|state| Challenge::is_well_formed_state(state))
+            .map(str::to_owned)
     }
 }
 
@@ -193,6 +233,10 @@ impl ClientIp {
 /// request cannot remove either. Requests carrying neither come from non-browser
 /// clients, which hold no victim's cookies, and are let through. This sits alongside
 /// `SameSite=Lax` cookies and JSON-only bodies as a third, independent defence.
+///
+/// Safe methods always pass. That matters for Sign in with Google: the callback is a
+/// cross-site top-level `GET` from Google, and is protected by its one-time `state`
+/// bound to the browser's cookie instead.
 pub async fn same_origin_only(request: Request, next: Next) -> Response {
     if is_cross_site(request.method(), request.headers()) {
         return ApiError::Forbidden(
@@ -234,6 +278,20 @@ mod tests {
             map.append(*name, HeaderValue::from_str(value).unwrap());
         }
         map
+    }
+
+    #[test]
+    fn lets_the_navigation_back_from_google_through() {
+        // The callback is a top-level GET from accounts.google.com.
+        let from_google = headers(&[
+            ("sec-fetch-site", "cross-site"),
+            ("sec-fetch-mode", "navigate"),
+            ("origin", "https://accounts.google.com"),
+            ("host", "iceplot.example"),
+        ]);
+        assert!(!is_cross_site(&Method::GET, &from_google));
+        assert!(is_cross_site(&Method::POST, &from_google));
+        assert!(is_cross_site(&Method::DELETE, &from_google));
     }
 
     #[test]
@@ -304,6 +362,44 @@ mod tests {
             ..policy
         };
         assert!(!dev.set(&token).to_str().unwrap().contains("Secure"));
+    }
+
+    #[test]
+    fn builds_and_reads_the_sign_in_attempt_cookie() {
+        let policy = CookiePolicy {
+            secure: true,
+            max_age: Duration::from_secs(60),
+        };
+        let state = "c".repeat(64);
+        assert_eq!(
+            policy
+                .set_attempt(&state, Duration::from_secs(600))
+                .to_str()
+                .unwrap(),
+            format!(
+                "__Host-iceplot_signin={state}; Path=/; Max-Age=600; HttpOnly; SameSite=Lax; Secure"
+            )
+        );
+        assert!(
+            policy
+                .clear_attempt()
+                .to_str()
+                .unwrap()
+                .starts_with("__Host-iceplot_signin=; Path=/; Max-Age=0")
+        );
+        let cookies = headers(&[(
+            "cookie",
+            &format!(
+                "__Host-iceplot_session={}; __Host-iceplot_signin={state}",
+                "a".repeat(64)
+            ),
+        )]);
+        assert_eq!(policy.attempt(&cookies), Some(state));
+        assert!(
+            policy
+                .attempt(&headers(&[("cookie", "__Host-iceplot_signin=junk")]))
+                .is_none()
+        );
     }
 
     #[test]

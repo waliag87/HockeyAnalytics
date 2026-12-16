@@ -6,7 +6,7 @@ use axum::extract::DefaultBodyLimit;
 use axum::http::{HeaderName, HeaderValue, Method, Request, header};
 use axum::middleware::{self, Next};
 use axum::response::Response;
-use axum::routing::{get, patch, post, put};
+use axum::routing::{get, patch, post};
 use tower_http::compression::CompressionLayer;
 use tower_http::cors::{Any, CorsLayer};
 use tower_http::request_id::{MakeRequestUuid, PropagateRequestIdLayer, SetRequestIdLayer};
@@ -66,14 +66,16 @@ fn data_routes() -> Router<AppState> {
 /// Largest JSON body the account routes accept; a saved chart is well under 3 KiB.
 const ACCOUNT_BODY_LIMIT: usize = 16 * 1024;
 
-/// Accounts and saved charts. Same-origin only (no CORS), never cached, small bodies.
+/// Accounts and saved charts. Same-origin only for anything that changes state (no
+/// CORS), never cached, small bodies. Signing in is two `GET` navigations through
+/// Google, which the same-origin check lets through by design (see
+/// [`same_origin_only`]).
 fn account_routes() -> Router<AppState> {
     Router::new()
-        .route("/v1/auth/register", post(auth::register))
-        .route("/v1/auth/login", post(auth::login))
+        .route("/v1/auth/google/start", get(auth::google_start))
+        .route("/v1/auth/google/callback", get(auth::google_callback))
         .route("/v1/auth/logout", post(auth::logout))
         .route("/v1/auth/me", get(auth::me).delete(auth::delete_account))
-        .route("/v1/auth/password", put(auth::change_password))
         .route("/v1/charts", get(charts::list).post(charts::save))
         .route(
             "/v1/charts/{id}",

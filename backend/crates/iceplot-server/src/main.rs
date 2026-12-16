@@ -11,11 +11,13 @@ use iceplot_core::snapshot::SNAPSHOT_FORMAT;
 use iceplot_core::{GameType, SeasonSnapshot};
 use iceplot_db::Db;
 use iceplot_server::accounts::{Accounts, AccountsConfig};
+use iceplot_server::google::{Endpoints, Google, GoogleConfig};
 use iceplot_server::refresh::{self, RefreshConfig};
 use iceplot_server::session::{AuthState, CookiePolicy, DEFAULT_CLIENT_ATTEMPTS};
 use iceplot_server::{AppConfig, AppState, Stats, router};
 use iceplot_sources::{Fetch, PoliteClient, PoliteClientConfig, SavedPages, SourceKind, nst};
 use tracing_subscriber::EnvFilter;
+use url::Url;
 
 #[derive(Debug, Parser)]
 #[command(
@@ -45,6 +47,8 @@ struct Cli {
     command: Command,
 }
 
+// Parsed once at startup, so the size of the `serve` variant does not matter.
+#[allow(clippy::large_enum_variant)]
 #[derive(Debug, Subcommand)]
 enum Command {
     /// Serve the HTTP API and, optionally, the built front end.
@@ -64,17 +68,19 @@ enum Command {
         /// SQLite database for accounts and saved charts.
         #[arg(long, env = "ICEPLOT_DB", default_value = "data/accounts.sqlite3")]
         db: PathBuf,
-        /// Send the session cookie over plain HTTP too. Only for local development
-        /// without HTTPS; never in production.
+        /// Send the session and sign-in cookies over plain HTTP too. Only for local
+        /// development without HTTPS; never in production.
         #[arg(long, env = "ICEPLOT_INSECURE_COOKIES")]
         insecure_cookies: bool,
         /// Trust the last `X-Forwarded-For` entry as the client address, for rate
         /// limiting. Set this only when a reverse proxy sits in front of the server.
         #[arg(long, env = "ICEPLOT_TRUST_FORWARDED_FOR")]
         trust_forwarded_for: bool,
-        /// Sign-in and sign-up attempts one client address may make per 15 minutes.
+        /// Sign-in attempts (visits to Google) one client address may make per 15 minutes.
         #[arg(long, env = "ICEPLOT_CLIENT_ATTEMPTS", default_value_t = DEFAULT_CLIENT_ATTEMPTS)]
         client_attempts: u32,
+        #[command(flatten)]
+        google: GoogleArgs,
     },
     /// Download seasons into the database, replacing the source's earlier loads.
     Ingest {
@@ -111,6 +117,85 @@ enum Command {
         #[arg(long)]
         season: Season,
     },
+}
+
+/// Sign in with Google. Off unless the client id, client secret and public URL are all
+/// set; then `/api/v1/auth/google/*` answer `503` and everything else still works.
+#[derive(Debug, clap::Args)]
+struct GoogleArgs {
+    /// OAuth client id from Google Cloud Console (a "Web application" client).
+    #[arg(long, env = "ICEPLOT_GOOGLE_CLIENT_ID")]
+    google_client_id: Option<String>,
+    /// OAuth client secret. Prefer the environment variable to the flag, which other
+    /// users of the machine can see in the process list.
+    #[arg(long, env = "ICEPLOT_GOOGLE_CLIENT_SECRET", hide_env_values = true)]
+    google_client_secret: Option<String>,
+    /// Where people reach the site, such as `https://iceplot.example`. Google sends
+    /// them back to `<public URL>/api/v1/auth/google/callback`.
+    #[arg(long, env = "ICEPLOT_PUBLIC_URL")]
+    public_url: Option<String>,
+    /// Testing only: the authorization endpoint of a stand-in provider.
+    #[arg(long, env = "ICEPLOT_GOOGLE_AUTH_URL", hide = true)]
+    google_auth_url: Option<Url>,
+    /// Testing only: the token endpoint of a stand-in provider.
+    #[arg(long, env = "ICEPLOT_GOOGLE_TOKEN_URL", hide = true)]
+    google_token_url: Option<Url>,
+    /// Testing only: the signing-key (JWKS) endpoint of a stand-in provider.
+    #[arg(long, env = "ICEPLOT_GOOGLE_JWKS_URL", hide = true)]
+    google_jwks_url: Option<Url>,
+    /// Testing only: the ID-token issuer of a stand-in provider.
+    #[arg(long, env = "ICEPLOT_GOOGLE_ISSUER", hide = true)]
+    google_issuer: Option<String>,
+}
+
+impl GoogleArgs {
+    fn into_google(self) -> anyhow::Result<Option<Google>> {
+        let given = |value: Option<String>| value.filter(|v| !v.trim().is_empty());
+        let (id, secret, public_url) = match (
+            given(self.google_client_id),
+            given(self.google_client_secret),
+            given(self.public_url),
+        ) {
+            (None, None, _) => {
+                tracing::warn!(
+                    "Sign in with Google is off: set ICEPLOT_GOOGLE_CLIENT_ID, \
+                     ICEPLOT_GOOGLE_CLIENT_SECRET and ICEPLOT_PUBLIC_URL to turn it on"
+                );
+                return Ok(None);
+            }
+            (Some(id), Some(secret), Some(public_url)) => (id, secret, public_url),
+            _ => anyhow::bail!(
+                "Sign in with Google needs all three of ICEPLOT_GOOGLE_CLIENT_ID, \
+                 ICEPLOT_GOOGLE_CLIENT_SECRET and ICEPLOT_PUBLIC_URL, and only some are set"
+            ),
+        };
+        let mut endpoints = Endpoints::google()?;
+        let overridden = self.google_auth_url.is_some()
+            || self.google_token_url.is_some()
+            || self.google_jwks_url.is_some()
+            || self.google_issuer.is_some();
+        if let Some(url) = self.google_auth_url {
+            endpoints.authorization = url;
+        }
+        if let Some(url) = self.google_token_url {
+            endpoints.token = url;
+        }
+        if let Some(url) = self.google_jwks_url {
+            endpoints.jwks = url;
+        }
+        if let Some(issuer) = self.google_issuer {
+            endpoints.issuers = vec![issuer];
+        }
+        if overridden {
+            tracing::warn!(
+                ?endpoints,
+                "Sign in with Google is using test endpoints, not Google"
+            );
+        }
+        let config = GoogleConfig::new(&id, &secret, &public_url, endpoints)?;
+        tracing::info!(redirect_uri = %config.redirect_uri, "Sign in with Google is on");
+        Ok(Some(Google::new(config)?))
+    }
 }
 
 fn client(cache_dir: Option<PathBuf>) -> anyhow::Result<PoliteClient> {
@@ -165,6 +250,7 @@ async fn main() -> anyhow::Result<()> {
             insecure_cookies,
             trust_forwarded_for,
             client_attempts,
+            google,
         } => {
             let stats = Stats::new(open_db(&cli.database_url, cli.database_pool).await?);
             if let Some(hours) = refresh_hours {
@@ -184,12 +270,18 @@ async fn main() -> anyhow::Result<()> {
                 std::fs::create_dir_all(dir)
                     .with_context(|| format!("creating {}", dir.display()))?;
             }
+            let google = google
+                .into_google()
+                .context("configuring Sign in with Google")?;
             let accounts = Accounts::open(&db, config)
                 .with_context(|| format!("opening the accounts database {}", db.display()))?;
-            let auth = AuthState {
+            let mut auth = AuthState {
                 trust_forwarded_for,
                 ..AuthState::new(accounts, cookie).with_client_attempts(client_attempts)
             };
+            if let Some(google) = google {
+                auth = auth.with_google(google);
+            }
             let app = router(
                 AppState { stats, auth },
                 &AppConfig {

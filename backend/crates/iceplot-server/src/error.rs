@@ -12,8 +12,12 @@ pub enum ApiError {
     BadRequest(String),
     #[error("{0}")]
     NotFound(String),
+    /// Season data has not been loaded.
     #[error("{0}")]
     Unavailable(String),
+    /// A feature that is switched off or depends on a service that cannot be reached.
+    #[error("{0}")]
+    ServiceUnavailable(String),
     /// The request needs a signed-in account, or the credentials were wrong.
     #[error("{0}")]
     Unauthorized(String),
@@ -47,7 +51,7 @@ impl ApiError {
         match self {
             Self::BadRequest(_) => StatusCode::BAD_REQUEST,
             Self::NotFound(_) => StatusCode::NOT_FOUND,
-            Self::Unavailable(_) => StatusCode::SERVICE_UNAVAILABLE,
+            Self::Unavailable(_) | Self::ServiceUnavailable(_) => StatusCode::SERVICE_UNAVAILABLE,
             Self::Unauthorized(_) => StatusCode::UNAUTHORIZED,
             Self::Forbidden(_) => StatusCode::FORBIDDEN,
             Self::Conflict(_) => StatusCode::CONFLICT,
@@ -63,6 +67,7 @@ impl ApiError {
             Self::BadRequest(_) => "Invalid request",
             Self::NotFound(_) => "Not found",
             Self::Unavailable(_) => "Data not available yet",
+            Self::ServiceUnavailable(_) => "Service unavailable",
             Self::Unauthorized(_) => "Not signed in",
             Self::Forbidden(_) => "Request refused",
             Self::Conflict(_) => "Conflict",
