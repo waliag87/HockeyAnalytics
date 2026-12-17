@@ -201,15 +201,14 @@ mod tests {
     }
 
     impl Fetch for FakeFetch {
-        async fn fetch_text(&self, url: &Url) -> Result<String, FetchError> {
+        fn fetch_text(&self, url: &Url) -> impl Future<Output = Result<String, FetchError>> + Send {
             self.requested.lock().unwrap().push(url.to_string());
-            self.pages
-                .get(url.as_str())
-                .cloned()
-                .ok_or_else(|| FetchError::Status {
+            std::future::ready(self.pages.get(url.as_str()).cloned().ok_or_else(|| {
+                FetchError::Status {
                     url: url.clone(),
                     status: 404,
-                })
+                }
+            }))
         }
     }
 

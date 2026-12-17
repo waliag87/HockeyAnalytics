@@ -246,7 +246,7 @@ mod tests {
             vec!["TOR", "LAK"]
         );
         assert!(parse_teams(Some("TORONTO")).is_err());
-        assert!(parse_teams(None).unwrap().is_empty());
+        assert_eq!(parse_teams(None).unwrap(), Vec::new());
         assert!(parse_descending(None).unwrap());
         assert!(!parse_descending(Some("asc")).unwrap());
         assert!(parse_descending(Some("up")).is_err());

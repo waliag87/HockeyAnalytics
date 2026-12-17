@@ -187,21 +187,22 @@ pub struct ClientIp(pub Option<IpAddr>);
 impl FromRequestParts<AppState> for ClientIp {
     type Rejection = std::convert::Infallible;
 
-    async fn from_request_parts(
+    fn from_request_parts(
         parts: &mut Parts,
         state: &AppState,
-    ) -> Result<Self, Self::Rejection> {
+    ) -> impl Future<Output = Result<Self, Self::Rejection>> + Send {
         let forwarded = state
             .auth
             .trust_forwarded_for
             .then(|| last_forwarded_for(&parts.headers))
             .flatten();
-        Ok(Self(forwarded.or_else(|| {
+        let ip = forwarded.or_else(|| {
             parts
                 .extensions
                 .get::<ConnectInfo<SocketAddr>>()
                 .map(|ConnectInfo(addr)| addr.ip())
-        })))
+        });
+        std::future::ready(Ok(Self(ip)))
     }
 }
 

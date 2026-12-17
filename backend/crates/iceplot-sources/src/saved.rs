@@ -74,9 +74,9 @@ mod tests {
     struct Recorder(Mutex<Vec<String>>);
 
     impl Fetch for Recorder {
-        async fn fetch_text(&self, url: &Url) -> Result<String, FetchError> {
+        fn fetch_text(&self, url: &Url) -> impl Future<Output = Result<String, FetchError>> + Send {
             self.0.lock().unwrap().push(url.to_string());
-            Ok("from the network".into())
+            std::future::ready(Ok("from the network".into()))
         }
     }
 

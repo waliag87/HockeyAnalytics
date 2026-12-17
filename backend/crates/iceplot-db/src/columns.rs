@@ -311,7 +311,9 @@ pub(crate) fn as_float(columns: &[Column]) -> String {
 }
 
 #[cfg(test)]
-#[expect(clippy::float_cmp, reason = "round trips must be exact")]
+// Round trips must be exact. `allow`, not `expect`: Clippy releases disagree on
+// whether `float_cmp` fires on these assertions.
+#[allow(clippy::float_cmp)]
 mod tests {
     use super::*;
 

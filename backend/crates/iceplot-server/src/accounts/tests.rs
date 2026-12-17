@@ -274,7 +274,7 @@ async fn deleting_an_account_removes_everything() {
     // Signing in again starts a fresh, empty account.
     let (fresh, _) = sign_in(&accounts, "1001").await;
     assert_ne!(fresh.id, user.id);
-    assert!(accounts.charts(&fresh).await.unwrap().is_empty());
+    assert_eq!(accounts.charts(&fresh).await.unwrap(), Vec::new());
 }
 
 #[tokio::test]
@@ -351,7 +351,7 @@ async fn charts_are_private_to_their_owner() {
         .await
         .unwrap();
 
-    assert!(accounts.charts(&other).await.unwrap().is_empty());
+    assert_eq!(accounts.charts(&other).await.unwrap(), Vec::new());
     assert!(matches!(
         accounts.rename_chart(&other, saved.id, "Stolen").await,
         Err(AccountsError::ChartNotFound)

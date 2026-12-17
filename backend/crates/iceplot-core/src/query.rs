@@ -517,7 +517,7 @@ mod tests {
         };
         assert_eq!(names("stutz"), vec!["Tim Stützle"]);
         assert_eq!(names("STÜTZLE tim"), vec!["Tim Stützle"]);
-        assert!(names("   ").is_empty());
+        assert_eq!(names("   "), Vec::<String>::new());
         // Draisaitl has a 5v5 record and an all-situations record but is returned once.
         assert_eq!(names("leon"), vec!["Leon Draisaitl"]);
     }
