@@ -29,6 +29,8 @@ pub struct Col(usize);
 pub struct Table {
     headers: Vec<String>,
     rows: Vec<Vec<String>>,
+    /// Data rows before this table's first, when it is one chunk of a larger file.
+    offset: usize,
 }
 
 impl Table {
@@ -36,7 +38,46 @@ impl Table {
         Self {
             headers: headers.into_iter().map(|h| h.trim().to_owned()).collect(),
             rows,
+            offset: 0,
         }
+    }
+
+    /// Reads a CSV as a run of tables of at most `chunk` rows each, handing each to
+    /// `f` in turn, so a large file is never held in memory whole. Row numbers in
+    /// errors count from the start of the file.
+    pub fn for_each_chunk<E: From<TableError>>(
+        text: &str,
+        chunk: usize,
+        mut f: impl FnMut(&Self) -> Result<(), E>,
+    ) -> Result<(), E> {
+        let mut reader = csv::ReaderBuilder::new()
+            .flexible(false)
+            .from_reader(text.as_bytes());
+        let headers: Vec<String> = reader
+            .headers()
+            .map_err(|e| TableError::Csv(e.to_string()))?
+            .iter()
+            .map(|h| h.trim().to_owned())
+            .collect();
+        let chunk = chunk.max(1);
+        let mut table = Self {
+            headers,
+            rows: Vec::with_capacity(chunk),
+            offset: 0,
+        };
+        for record in reader.records() {
+            let record = record.map_err(|e| TableError::Csv(e.to_string()))?;
+            table.rows.push(record.iter().map(str::to_owned).collect());
+            if table.rows.len() == chunk {
+                f(&table)?;
+                table.offset += chunk;
+                table.rows.clear();
+            }
+        }
+        if !table.rows.is_empty() || table.offset == 0 {
+            f(&table)?;
+        }
+        Ok(())
     }
 
     pub fn from_csv(text: &str) -> Result<Self, TableError> {
@@ -111,7 +152,7 @@ impl Table {
     pub fn rows(&self) -> impl Iterator<Item = RowRef<'_>> {
         self.rows.iter().enumerate().map(|(i, cells)| RowRef {
             table: self,
-            number: i + 1,
+            number: self.offset + i + 1,
             cells,
         })
     }
@@ -236,5 +277,38 @@ mod tests {
             Table::from_csv("a,b\n1\n"),
             Err(TableError::Csv(_))
         ));
+    }
+
+    #[test]
+    fn reads_a_csv_in_chunks_numbering_rows_from_the_start() {
+        let csv = "a,b\n1,x\n2,y\n3,z\n";
+        let mut seen = Vec::new();
+        Table::for_each_chunk::<TableError>(csv, 2, |table| {
+            let a = table.col("a")?;
+            for row in table.rows() {
+                seen.push((row.number, row.u32(a)?));
+            }
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(seen, [(1, 1), (2, 2), (3, 3)]);
+
+        // An error in a later chunk names its row in the whole file.
+        let err = Table::for_each_chunk::<TableError>("a\n1\n2\nthree\n", 2, |table| {
+            let a = table.col("a")?;
+            table.rows().try_for_each(|row| row.u32(a).map(drop))
+        })
+        .unwrap_err();
+        assert!(err.to_string().starts_with("row 3:"), "{err}");
+
+        // A file with no rows still shows its headers once.
+        let mut calls = 0;
+        Table::for_each_chunk::<TableError>("a,b\n", 10, |table| {
+            calls += 1;
+            assert_eq!(table.headers(), ["a", "b"]);
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(calls, 1);
     }
 }

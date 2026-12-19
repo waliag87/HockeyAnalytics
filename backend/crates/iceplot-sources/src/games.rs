@@ -32,12 +32,13 @@ pub async fn moneypuck_season<F: Fetch>(
             what: format!("team games in {season}"),
         });
     }
-    let skater_csv = moneypuck::unzip_csv(
-        &fetch
+    // The unzipped file runs to 170 MB; it is let go as soon as it is read.
+    let mut skater_rows = {
+        let zipped = fetch
             .fetch_bytes(&moneypuck::skater_games_url(season))
-            .await?,
-    )?;
-    let mut skater_rows = moneypuck::parse_skater_games(&skater_csv)?;
+            .await?;
+        moneypuck::parse_skater_games(&moneypuck::unzip_csv(&zipped)?)?
+    };
     // A season's file should hold only that season; anything else is not ours to load.
     skater_rows.retain(|r| r.game.game_id / 1_000_000 == u32::from(season.start_year()));
 

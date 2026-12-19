@@ -435,23 +435,24 @@ fn parse_team_games_table(table: &Table) -> Result<Vec<TeamGameRecord>, TableErr
 
 /// Skater game logs: one season's file from [`skater_games_url`], once unzipped, or
 /// a player's career file. Each row's team is the one the skater played for that game.
+///
+/// A season's file runs to 170 MB, so it is read a few thousand rows at a time.
 pub fn parse_skater_games(csv: &str) -> Result<Vec<SkaterGameRecord>, SourceError> {
-    let table = Table::from_csv(csv).map_err(SourceError::table(NAME))?;
-    parse_skater_games_table(&table).map_err(SourceError::table(NAME))
-}
-
-fn parse_skater_games_table(table: &Table) -> Result<Vec<SkaterGameRecord>, TableError> {
-    let cols = SkaterColumns::locate(table, "playerTeam")?;
-    let game = GameColumns::locate(table)?;
-    let mut records = Vec::with_capacity(table.len());
-    for row in table.rows() {
-        let Some(record) = cols.read(&row, 1)? else {
-            continue;
-        };
-        if let Some(side) = game.read(&row, record.player.team)? {
-            records.push(SkaterGameRecord { game: side, record });
+    let mut records = Vec::new();
+    Table::for_each_chunk(csv, 4096, |table| {
+        let cols = SkaterColumns::locate(table, "playerTeam")?;
+        let game = GameColumns::locate(table)?;
+        for row in table.rows() {
+            let Some(record) = cols.read(&row, 1)? else {
+                continue;
+            };
+            if let Some(side) = game.read(&row, record.player.team)? {
+                records.push(SkaterGameRecord { game: side, record });
+            }
         }
-    }
+        Ok::<_, TableError>(())
+    })
+    .map_err(SourceError::table(NAME))?;
     Ok(records)
 }
 
