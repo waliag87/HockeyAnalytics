@@ -105,7 +105,7 @@ async fn load<F: Fetch>(
     season: Season,
 ) -> anyhow::Result<usize> {
     match source {
-        // Game by game, regular season and playoffs; season totals are derived.
+        // Game by game, per game type with skater lines; season totals are derived.
         SourceKind::MoneyPuck => {
             let mut rows = 0;
             for batch in games::moneypuck_season(fetch, season).await? {

@@ -86,9 +86,55 @@ Logging follows `RUST_LOG` (for example `RUST_LOG=iceplot=debug`).
 
 | Source | Used for |
 | --- | --- |
-| [MoneyPuck](https://moneypuck.com/data.htm) season summaries | Skater and team statistics, including expected goals (the default source) |
-| NHL public statistics API (`api-web.nhle.com`) | Standings, team names, and players' full names with accents (MoneyPuck's files strip them) |
+| [MoneyPuck](https://moneypuck.com/data.htm) season summaries and game logs | Skater and team statistics, including expected goals (the default source). Game logs come from the files listed on that page: the team file on `moneypuck.com` and the per-season skater zips it links to on `peter-tanner.com` |
+| NHL public statistics API (`api-web.nhle.com`) | Standings, team names, final scores (and whether a game went to overtime or a shootout), and players' full names with accents (MoneyPuck's files strip them) |
 | [Natural Stat Trick](https://www.naturalstattrick.com/) | Skater (individual and on-ice) and team tables for every game state, read from pages you save in your browser (below). |
+
+MoneyPuck's data is free for **non-commercial** use, with credit to MoneyPuck.com
+(charts show it). Running Iceplot commercially, or downloading anything not listed on
+its data page, needs MoneyPuck's permission first.
+
+### Backfill history
+
+`iceplot backfill` loads several seasons from every source and can be stopped and
+started again: each source and season is a job in the `backfill_jobs` table, and a
+re-run skips jobs that are done and retries the rest, newest season first.
+
+```sh
+# The current season and the five before it, from MoneyPuck and Natural Stat Trick
+iceplot backfill --cache-dir ../.cache/http
+
+# Only some seasons or sources; --again reloads seasons that are already done
+iceplot backfill --sources moneypuck --from 2021 --to 2025
+iceplot backfill --sources moneypuck --from 2025 --to 2025 --again
+
+# Where it stands: waiting, running, done (with rows written) or failed (with the error)
+iceplot backfill --status
+```
+
+| Flag | Default | Purpose |
+| --- | --- | --- |
+| `--from` | five seasons before `--to` | First season, by starting year (`2021` is 2021–22) |
+| `--to` | the current season | Last season |
+| `--sources` | `moneypuck,nst` | Comma separated; sources run side by side, so a slow one does not hold up the other |
+| `--again` | off | Reload seasons that are already done |
+| `--status` | off | Print the job table and exit |
+| `--cache-dir` | none (`ICEPLOT_CACHE_DIR`) | Keep raw downloads so a re-run does not fetch them again |
+
+The command exits non-zero if any season failed; run it again to retry just those.
+
+- **MoneyPuck** loads every regular-season game with each skater's and team's counts
+  in every game state, then derives season totals from them, so charts can cover any
+  span of dates. Each game gets its final score from the NHL. A season takes about two
+  minutes and 450 MB of memory (one skater file unzips to about 170 MB of CSV). Derived
+  totals match MoneyPuck's own season files exactly. MoneyPuck's season downloads
+  hold no playoff skater lines, so playoff games are skipped with a warning.
+- **Natural Stat Trick** loads season totals (12 pages a season) at one request every
+  240 seconds, as its `robots.txt` asks: about 48 minutes a season, five hours for six.
+  Run it on your own computer or server and leave it going; it obeys NST's
+  `robots.txt`, and if NST refuses (it often answers automated requests with a
+  Cloudflare challenge, below) that season fails with a clear error and writes
+  nothing. Where that happens, build the seasons from saved pages instead.
 
 ### Natural Stat Trick
 
@@ -116,9 +162,10 @@ Charts credit exactly the sources a season was built from. Season snapshots are
 generated locally and are **not** committed to this repository; respect each source's
 terms before redistributing them.
 
-**Politeness.** The HTTP client identifies itself in its User-Agent, waits at least
-2 seconds between requests to a host (240 seconds for Natural Stat Trick, as its
-`robots.txt` asks), retries
+**Politeness.** The HTTP client identifies itself in its User-Agent as `iceplot`,
+reads each host's `robots.txt` and never requests a path it disallows, waits at least
+2 seconds between requests to a host (or the `Crawl-delay` the site asks for: 240
+seconds for Natural Stat Trick), retries
 `429` and `5xx` responses with back-off that honours `Retry-After`, treats `401`/`403`
 as "blocked" rather than retrying, and can cache every download on disk.
 

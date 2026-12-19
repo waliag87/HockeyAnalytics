@@ -2,7 +2,9 @@
 //! from the NHL.
 //!
 //! One pass downloads everything a season needs and returns one batch per game type
-//! (regular season, then playoffs if any were played). The NHL enrichments are best
+//! that has skater lines: the regular season, then the playoffs if MoneyPuck's file
+//! has them (its season downloads so far hold regular-season games only, so playoffs
+//! are skipped with a warning). The NHL enrichments are best
 //! effort: without them games load with no final score and teams keep their
 //! built-in names.
 

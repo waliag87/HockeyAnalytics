@@ -96,8 +96,9 @@ enum Command {
         nst_pages: Option<PathBuf>,
     },
     /// Load several seasons of history from every source, picking up where an earlier
-    /// run stopped. MoneyPuck loads game by game (regular season and playoffs) with
-    /// results and standings from the NHL; Natural Stat Trick loads season totals at
+    /// run stopped. MoneyPuck loads game by game (the regular season; its downloads
+    /// hold no playoff skater lines) with results and standings from the NHL;
+    /// Natural Stat Trick loads season totals at
     /// the four-minute pace its robots.txt asks for, so it takes hours.
     Backfill(BackfillArgs),
     /// Load season snapshot files (from earlier versions of `iceplot ingest`).
