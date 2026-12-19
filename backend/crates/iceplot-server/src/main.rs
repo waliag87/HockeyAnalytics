@@ -11,6 +11,7 @@ use iceplot_core::snapshot::SNAPSHOT_FORMAT;
 use iceplot_core::{GameType, SeasonSnapshot};
 use iceplot_db::Db;
 use iceplot_server::accounts::{Accounts, AccountsConfig};
+use iceplot_server::backfill;
 use iceplot_server::google::{Endpoints, Google, GoogleConfig};
 use iceplot_server::refresh::{self, RefreshConfig};
 use iceplot_server::session::{AuthState, CookiePolicy, DEFAULT_CLIENT_ATTEMPTS};
@@ -94,6 +95,11 @@ enum Command {
         #[arg(long, value_name = "DIR")]
         nst_pages: Option<PathBuf>,
     },
+    /// Load several seasons of history from every source, picking up where an earlier
+    /// run stopped. MoneyPuck loads game by game (regular season and playoffs) with
+    /// results and standings from the NHL; Natural Stat Trick loads season totals at
+    /// the four-minute pace its robots.txt asks for, so it takes hours.
+    Backfill(BackfillArgs),
     /// Load season snapshot files (from earlier versions of `iceplot ingest`).
     Import {
         /// Snapshot files, or folders of them (`*.json`).
@@ -114,6 +120,28 @@ enum Command {
         #[arg(long)]
         season: Season,
     },
+}
+
+#[derive(Debug, clap::Args)]
+struct BackfillArgs {
+    /// First season by starting year. Defaults to five seasons before the current one.
+    #[arg(long)]
+    from: Option<Season>,
+    /// Last season by starting year. Defaults to the current season.
+    #[arg(long)]
+    to: Option<Season>,
+    /// Sources to load, comma separated.
+    #[arg(long, value_delimiter = ',', default_value = "moneypuck,nst")]
+    sources: Vec<SourceKind>,
+    /// Load seasons that are already done again.
+    #[arg(long)]
+    again: bool,
+    /// Show where the backfill stands and exit.
+    #[arg(long)]
+    status: bool,
+    /// Cache raw downloads here so a re-run does not download them again.
+    #[arg(long, env = "ICEPLOT_CACHE_DIR")]
+    cache_dir: Option<PathBuf>,
 }
 
 /// Sign in with Google. Off unless the client id, client secret and public URL are all
@@ -308,6 +336,10 @@ async fn main() -> anyhow::Result<()> {
                 None => ingest(&fetch, &db, &seasons, source).await?,
             }
         }
+        Command::Backfill(args) => {
+            let db = open_db(&cli.database_url, cli.database_pool).await?;
+            run_backfill(&db, args).await?;
+        }
         Command::Import { paths, source } => {
             let db = open_db(&cli.database_url, cli.database_pool).await?;
             import(&db, &paths, source.as_deref()).await?;
@@ -328,6 +360,43 @@ async fn main() -> anyhow::Result<()> {
             }
         }
     }
+    Ok(())
+}
+
+/// Loads the seasons from `--from` to `--to` (by default the current season and the
+/// five before it) and prints where every job stands; with `--status`, only prints.
+async fn run_backfill(db: &Db, args: BackfillArgs) -> anyhow::Result<()> {
+    let BackfillArgs {
+        from,
+        to,
+        sources,
+        again,
+        status,
+        cache_dir,
+    } = args;
+    if status {
+        print!("{}", backfill::StatusTable(&db.backfill_jobs().await?));
+        return Ok(());
+    }
+    let to = match to {
+        Some(season) => season,
+        None => Season::containing(chrono::Utc::now().date_naive())?,
+    };
+    let from = from.unwrap_or_else(|| to.back(5).unwrap_or(to));
+    anyhow::ensure!(from <= to, "--from {from} is after --to {to}");
+    let plan = backfill::Plan {
+        sources,
+        seasons: backfill::Plan::seasons_between(from, to),
+        again,
+    };
+    let fetch = client(cache_dir)?;
+    let outcome = backfill::run(&fetch, db, &plan).await?;
+    print!("{}", backfill::StatusTable(&db.backfill_jobs().await?));
+    anyhow::ensure!(
+        outcome.is_success(),
+        "{} season(s) failed; run `iceplot backfill` again to retry them",
+        outcome.failed.len()
+    );
     Ok(())
 }
 

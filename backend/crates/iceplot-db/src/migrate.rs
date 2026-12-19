@@ -28,6 +28,11 @@ pub const MIGRATIONS: &[Migration] = &[
         name: "accounts",
         sql: include_str!("../migrations/0002_accounts.sql"),
     },
+    Migration {
+        version: 3,
+        name: "backfill",
+        sql: include_str!("../migrations/0003_backfill.sql"),
+    },
 ];
 
 /// Arbitrary, fixed key for `pg_advisory_lock`: "iceplot" in ASCII.

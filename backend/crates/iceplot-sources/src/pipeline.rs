@@ -4,7 +4,9 @@ use std::str::FromStr;
 
 use chrono::{DateTime, Utc};
 use iceplot_core::snapshot::{SNAPSHOT_FORMAT, TeamSeason};
-use iceplot_core::{Season, SeasonSnapshot, Situation, SkaterRecord, TeamInfo, TeamRecord};
+use iceplot_core::{
+    PlayerInfo, Season, SeasonSnapshot, Situation, SkaterRecord, TeamCode, TeamInfo, TeamRecord,
+};
 
 use crate::nst::PlayerTable;
 use crate::{Fetch, SourceError, moneypuck, nhl, nst};
@@ -72,7 +74,16 @@ pub async fn ingest_season<F: Fetch>(
     }
 
     let mut skaters = skaters;
-    restore_names(fetch, season, &team_stats, &mut skaters).await;
+    let mut codes: Vec<TeamCode> = team_stats.iter().map(|t| t.team).collect();
+    codes.sort_unstable();
+    codes.dedup();
+    restore_names(
+        fetch,
+        season,
+        &codes,
+        skaters.iter_mut().map(|s| &mut s.player),
+    )
+    .await;
 
     let mut teams = match standings(fetch, season).await {
         Ok(teams) => {
@@ -113,17 +124,14 @@ pub async fn ingest_season<F: Fetch>(
 /// Some sources strip diacritics ("Stützle" becomes "Sttzle"). The NHL's club
 /// statistics carry the proper spelling, so names are restored from there, team by
 /// team. Best effort: any failure keeps the source's spelling.
-async fn restore_names<F: Fetch>(
+pub(crate) async fn restore_names<'p, F: Fetch>(
     fetch: &F,
     season: Season,
-    teams: &[TeamRecord],
-    skaters: &mut [SkaterRecord],
+    codes: &[TeamCode],
+    players: impl Iterator<Item = &'p mut PlayerInfo>,
 ) {
-    let mut codes: Vec<_> = teams.iter().map(|t| t.team).collect();
-    codes.sort_unstable();
-    codes.dedup();
     let mut names = std::collections::HashMap::new();
-    for code in codes {
+    for &code in codes {
         match fetch
             .fetch_text(&nhl::club_stats_url(code, season))
             .await
@@ -134,16 +142,19 @@ async fn restore_names<F: Fetch>(
             Err(error) => tracing::warn!(%code, %season, %error, "could not verify player names"),
         }
     }
-    for record in skaters.iter_mut() {
-        if let Some(name) = names.get(&record.player.id) {
-            if *name != record.player.name {
-                record.player.name.clone_from(name);
+    for player in players {
+        if let Some(name) = names.get(&player.id) {
+            if *name != player.name {
+                player.name.clone_from(name);
             }
         }
     }
 }
 
-async fn standings<F: Fetch>(fetch: &F, season: Season) -> Result<Vec<TeamSeason>, SourceError> {
+pub(crate) async fn standings<F: Fetch>(
+    fetch: &F,
+    season: Season,
+) -> Result<Vec<TeamSeason>, SourceError> {
     let seasons = fetch.fetch_text(&nhl::seasons_url()).await?;
     let end = nhl::parse_standings_end(&seasons, season)?
         .ok_or_else(|| SourceError::format(nhl::NAME, format!("no standings for {season}")))?;

@@ -1,4 +1,5 @@
-//! HTTP access with good manners: an honest user agent, a minimum interval between
+//! HTTP access with good manners: an honest user agent, each site's robots.txt
+//! (its disallowed paths and the crawl delay it asks for), a minimum interval between
 //! requests to the same host, bounded retries with backoff (honouring `Retry-After`),
 //! and an optional on-disk cache so repeated runs do not re-download unchanged pages.
 
@@ -15,6 +16,8 @@ use tokio::sync::Mutex;
 use tokio::time::Instant;
 use url::Url;
 
+use crate::robots::Robots;
+
 #[derive(Debug, Error)]
 pub enum FetchError {
     #[error("request to {url} failed: {message}")]
@@ -28,16 +31,26 @@ pub enum FetchError {
     Blocked { url: Url, status: u16 },
     #[error("cache error for {url}: {message}")]
     Cache { url: Url, message: String },
+    #[error("{url} is disallowed for crawlers by the site's robots.txt")]
+    Disallowed { url: Url },
 }
 
-/// Retrieves the body of a URL as text.
+/// Retrieves the body of a URL.
 pub trait Fetch: Send + Sync {
     fn fetch_text(&self, url: &Url) -> impl Future<Output = Result<String, FetchError>> + Send;
+
+    /// The body as bytes, for binary downloads such as zip archives.
+    fn fetch_bytes(&self, url: &Url) -> impl Future<Output = Result<Vec<u8>, FetchError>> + Send {
+        async move { self.fetch_text(url).await.map(String::into_bytes) }
+    }
 }
 
 #[derive(Debug, Clone)]
 pub struct PoliteClientConfig {
     pub user_agent: String,
+    /// The product token matched against robots.txt `User-agent` lines. `None` skips
+    /// robots.txt, for tests against local servers only.
+    pub robots_agent: Option<String>,
     /// Minimum spacing between requests to the same host.
     pub min_interval: Duration,
     /// Per-host overrides of `min_interval`, for sites that ask for gentler crawling.
@@ -46,6 +59,8 @@ pub struct PoliteClientConfig {
     pub base_backoff: Duration,
     /// Upper bound on any single wait, including server-requested `Retry-After`.
     pub max_backoff: Duration,
+    /// How long to wait for a connection, and then for each chunk of a response.
+    /// There is no limit on a whole download: MoneyPuck's files run to 130 MB.
     pub timeout: Duration,
     pub cache_dir: Option<PathBuf>,
     pub cache_ttl: Duration,
@@ -57,15 +72,14 @@ impl Default for PoliteClientConfig {
             user_agent: concat!(
                 "iceplot/",
                 env!("CARGO_PKG_VERSION"),
-                " (hockey chart builder; respectful season-level fetches)"
+                " (hockey chart builder; obeys robots.txt)"
             )
             .to_owned(),
+            robots_agent: Some("iceplot".to_owned()),
             min_interval: Duration::from_secs(2),
-            // NST's robots.txt asks every crawler for 240 seconds between requests.
-            host_intervals: HashMap::from([(
-                "www.naturalstattrick.com".to_owned(),
-                Duration::from_secs(240),
-            )]),
+            // Sites ask for longer spacing in robots.txt (NST asks for 240 seconds);
+            // these are floors on top of that, for sites that ask some other way.
+            host_intervals: HashMap::new(),
             max_retries: 3,
             base_backoff: Duration::from_secs(2),
             max_backoff: Duration::from_secs(60),
@@ -82,30 +96,79 @@ pub struct PoliteClient {
     config: PoliteClientConfig,
     /// Next instant at which each host may be contacted.
     next_slot: Mutex<HashMap<String, Instant>>,
+    /// Each origin's robots.txt, read once per client.
+    robots: Mutex<HashMap<String, Robots>>,
 }
 
 impl PoliteClient {
     pub fn new(config: PoliteClientConfig) -> Result<Self, reqwest::Error> {
         let http = reqwest::Client::builder()
             .user_agent(&config.user_agent)
-            .timeout(config.timeout)
+            .connect_timeout(config.timeout)
+            .read_timeout(config.timeout)
             .build()?;
         Ok(Self {
             http,
             config,
             next_slot: Mutex::new(HashMap::new()),
+            robots: Mutex::new(HashMap::new()),
         })
     }
 
-    /// Reserves the next free slot for the URL's host and sleeps until it arrives.
-    async fn wait_turn(&self, url: &Url) {
-        let host = url.host_str().unwrap_or_default().to_owned();
-        let interval = self
-            .config
-            .host_intervals
-            .get(&host)
+    /// The spacing this client keeps between requests to the URL's host.
+    fn interval(&self, url: &Url, robots: &Robots) -> Duration {
+        let configured = url
+            .host_str()
+            .and_then(|host| self.config.host_intervals.get(host))
             .copied()
             .unwrap_or(self.config.min_interval);
+        robots
+            .crawl_delay()
+            .map_or(configured, |delay| delay.max(configured))
+    }
+
+    /// The robots.txt rules for the URL's origin, read on first contact. A missing
+    /// robots.txt (any 4xx) allows everything; one that cannot be read (5xx or no
+    /// answer) allows nothing until a later request reads it, as RFC 9309 asks.
+    async fn robots(&self, url: &Url) -> Robots {
+        let Some(agent) = &self.config.robots_agent else {
+            return Robots::allow_all();
+        };
+        let origin = url.origin().ascii_serialization();
+        if let Some(robots) = self.robots.lock().await.get(&origin) {
+            return robots.clone();
+        }
+        let Ok(robots_url) = url.join("/robots.txt") else {
+            return Robots::disallow_all();
+        };
+        let robots = match self
+            .get(
+                &robots_url,
+                self.interval(&robots_url, &Robots::allow_all()),
+            )
+            .await
+        {
+            Ok(body) => Robots::parse(&String::from_utf8_lossy(&body), agent),
+            Err(FetchError::Status { status, .. } | FetchError::Blocked { status, .. })
+                if (400..500).contains(&status) =>
+            {
+                Robots::allow_all()
+            }
+            Err(error) => {
+                tracing::warn!(%origin, %error, "robots.txt unreadable; not crawling this site for now");
+                return Robots::disallow_all();
+            }
+        };
+        if let Some(delay) = robots.crawl_delay() {
+            tracing::info!(%origin, ?delay, "robots.txt asks for a crawl delay");
+        }
+        self.robots.lock().await.insert(origin, robots.clone());
+        robots
+    }
+
+    /// Reserves the next free slot for the URL's host and sleeps until it arrives.
+    async fn wait_turn(&self, url: &Url, interval: Duration) {
+        let host = url.host_str().unwrap_or_default().to_owned();
         let slot = {
             let mut slots = self.next_slot.lock().await;
             let now = Instant::now();
@@ -143,7 +206,7 @@ impl PoliteClient {
         Some(dir.join(format!("{name}.body")))
     }
 
-    async fn read_cache(&self, url: &Url) -> Option<String> {
+    async fn read_cache(&self, url: &Url) -> Option<Vec<u8>> {
         let path = self.cache_path(url)?;
         let meta = tokio::fs::metadata(&path).await.ok()?;
         let age = SystemTime::now()
@@ -152,10 +215,10 @@ impl PoliteClient {
         if age > self.config.cache_ttl {
             return None;
         }
-        tokio::fs::read_to_string(&path).await.ok()
+        tokio::fs::read(&path).await.ok()
     }
 
-    async fn write_cache(&self, url: &Url, body: &str) -> Result<(), FetchError> {
+    async fn write_cache(&self, url: &Url, body: &[u8]) -> Result<(), FetchError> {
         let Some(path) = self.cache_path(url) else {
             return Ok(());
         };
@@ -172,18 +235,40 @@ impl PoliteClient {
         tokio::fs::rename(&tmp, &path).await.map_err(err)
     }
 
-    async fn fetch_uncached(&self, url: &Url) -> Result<String, FetchError> {
+    /// Fetches a URL the site's robots.txt allows, keeping to its crawl delay.
+    async fn fetch_allowed(&self, url: &Url) -> Result<Vec<u8>, FetchError> {
+        let robots = self.robots(url).await;
+        let path = match url.query() {
+            Some(query) => format!("{}?{query}", url.path()),
+            None => url.path().to_owned(),
+        };
+        if !robots.allows(&path) {
+            return Err(FetchError::Disallowed { url: url.clone() });
+        }
+        self.get(url, self.interval(url, &robots)).await
+    }
+
+    /// One GET with spacing and retries; robots.txt is the caller's business.
+    async fn get(&self, url: &Url, interval: Duration) -> Result<Vec<u8>, FetchError> {
         let mut attempt = 0;
         loop {
-            self.wait_turn(url).await;
+            self.wait_turn(url, interval).await;
             tracing::debug!(%url, attempt, "fetching");
             let outcome = self.http.get(url.clone()).send().await;
             let (retryable, retry_after, error) = match outcome {
                 Ok(response) if response.status().is_success() => {
-                    return response.text().await.map_err(|e| FetchError::Network {
-                        url: url.clone(),
-                        message: e.to_string(),
-                    });
+                    match response.bytes().await {
+                        Ok(body) => return Ok(body.to_vec()),
+                        // A download cut off part way is worth another try.
+                        Err(e) => (
+                            true,
+                            None,
+                            FetchError::Network {
+                                url: url.clone(),
+                                message: e.to_string(),
+                            },
+                        ),
+                    }
                 }
                 Ok(response) => {
                     let status = response.status();
@@ -232,11 +317,18 @@ impl PoliteClient {
 
 impl Fetch for PoliteClient {
     async fn fetch_text(&self, url: &Url) -> Result<String, FetchError> {
+        let bytes = self.fetch_bytes(url).await?;
+        // Every source serves UTF-8; a stray bad byte should not sink a whole season.
+        Ok(String::from_utf8(bytes)
+            .unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned()))
+    }
+
+    async fn fetch_bytes(&self, url: &Url) -> Result<Vec<u8>, FetchError> {
         if let Some(body) = self.read_cache(url).await {
             tracing::debug!(%url, "cache hit");
             return Ok(body);
         }
-        let body = self.fetch_uncached(url).await?;
+        let body = self.fetch_allowed(url).await?;
         self.write_cache(url, &body).await?;
         Ok(body)
     }
@@ -430,5 +522,115 @@ mod tests {
         client.fetch_text(&target).await.unwrap();
         tokio::time::sleep(Duration::from_millis(10)).await;
         client.fetch_text(&target).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn refuses_paths_robots_txt_disallows_and_reads_it_once() {
+        let server = MockServer::start().await;
+        Mock::given(path("/robots.txt"))
+            .respond_with(ResponseTemplate::new(200).set_body_string(
+                "User-agent: *\nDisallow: /private\n\nUser-agent: iceplot\nDisallow: /game.php\n",
+            ))
+            .expect(1)
+            .mount(&server)
+            .await;
+        Mock::given(path("/game.php"))
+            .respond_with(ResponseTemplate::new(200))
+            .expect(0)
+            .mount(&server)
+            .await;
+        Mock::given(path("/teams.php"))
+            .respond_with(ResponseTemplate::new(200).set_body_string("teams"))
+            .mount(&server)
+            .await;
+        let client = PoliteClient::new(fast_config()).unwrap();
+        let err = client
+            .fetch_text(&url(&server, "/game.php?game=1"))
+            .await
+            .unwrap_err();
+        assert!(matches!(err, FetchError::Disallowed { .. }), "{err}");
+        // Our own group applies, not the wildcard one.
+        assert_eq!(
+            client
+                .fetch_text(&url(&server, "/teams.php"))
+                .await
+                .unwrap(),
+            "teams"
+        );
+        assert!(
+            client
+                .fetch_text(&url(&server, "/private"))
+                .await
+                .is_err_and(|e| matches!(e, FetchError::Status { status: 404, .. }))
+        );
+    }
+
+    #[tokio::test]
+    async fn keeps_to_the_crawl_delay_robots_txt_asks_for() {
+        let server = MockServer::start().await;
+        Mock::given(path("/robots.txt"))
+            .respond_with(
+                ResponseTemplate::new(200).set_body_string("User-agent: *\nCrawl-delay: 0.15\n"),
+            )
+            .mount(&server)
+            .await;
+        Mock::given(path("/page"))
+            .respond_with(ResponseTemplate::new(200))
+            .mount(&server)
+            .await;
+        let client = PoliteClient::new(fast_config()).unwrap();
+        let started = std::time::Instant::now();
+        for _ in 0..3 {
+            client.fetch_text(&url(&server, "/page")).await.unwrap();
+        }
+        // Robots, then three pages: the second and third each wait 150 ms.
+        assert!(
+            started.elapsed() >= Duration::from_millis(300),
+            "{:?}",
+            started.elapsed()
+        );
+    }
+
+    #[tokio::test]
+    async fn crawls_nothing_while_robots_txt_cannot_be_read() {
+        let server = MockServer::start().await;
+        Mock::given(path("/robots.txt"))
+            .respond_with(ResponseTemplate::new(503))
+            .mount(&server)
+            .await;
+        Mock::given(path("/page"))
+            .respond_with(ResponseTemplate::new(200))
+            .expect(0)
+            .mount(&server)
+            .await;
+        let client = PoliteClient::new(PoliteClientConfig {
+            max_retries: 0,
+            ..fast_config()
+        })
+        .unwrap();
+        let err = client.fetch_text(&url(&server, "/page")).await.unwrap_err();
+        assert!(matches!(err, FetchError::Disallowed { .. }), "{err}");
+    }
+
+    #[tokio::test]
+    async fn downloads_binary_bodies_intact() {
+        let server = MockServer::start().await;
+        let zip_header = vec![0x50, 0x4b, 0x03, 0x04, 0xff, 0x00, 0xfe];
+        Mock::given(path("/a.zip"))
+            .respond_with(ResponseTemplate::new(200).set_body_bytes(zip_header.clone()))
+            .mount(&server)
+            .await;
+        let dir = tempfile::tempdir().unwrap();
+        let client = PoliteClient::new(PoliteClientConfig {
+            cache_dir: Some(dir.path().to_owned()),
+            ..fast_config()
+        })
+        .unwrap();
+        let target = url(&server, "/a.zip");
+        assert_eq!(client.fetch_bytes(&target).await.unwrap(), zip_header);
+        // From the cache, still byte for byte.
+        assert_eq!(client.fetch_bytes(&target).await.unwrap(), zip_header);
+        // Text callers get the invalid bytes replaced rather than an error.
+        assert!(client.fetch_text(&target).await.unwrap().starts_with("PK"));
     }
 }

@@ -36,6 +36,25 @@ impl Season {
         u32::from(self.0) * 10_000 + u32::from(self.0) + 1
     }
 
+    /// The season under way, or about to start, on `date`. A season runs from
+    /// September (training camps) to the following summer's last playoff game.
+    pub fn containing(date: chrono::NaiveDate) -> Result<Self, DomainError> {
+        use chrono::Datelike as _;
+        let year = if date.month() >= 9 {
+            date.year()
+        } else {
+            date.year() - 1
+        };
+        u16::try_from(year)
+            .map_err(|_| DomainError::InvalidSeason(year.to_string()))
+            .and_then(Self::new)
+    }
+
+    /// The season `n` seasons before this one, if it is not before the earliest.
+    pub fn back(self, n: u16) -> Option<Self> {
+        self.0.checked_sub(n).and_then(|year| Self::new(year).ok())
+    }
+
     /// Human label using an en dash, e.g. `2024–25`.
     pub fn label(self) -> String {
         format!("{}–{:02}", self.0, (self.0 + 1) % 100)
@@ -99,6 +118,24 @@ impl fmt::Display for Season {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn finds_the_season_a_date_falls_in() {
+        let on = |y, m, d| Season::containing(chrono::NaiveDate::from_ymd_opt(y, m, d).unwrap());
+        assert_eq!(on(2026, 12, 19).unwrap().start_year(), 2026);
+        assert_eq!(on(2027, 6, 20).unwrap().start_year(), 2026);
+        assert_eq!(on(2027, 8, 31).unwrap().start_year(), 2026);
+        assert_eq!(on(2027, 9, 1).unwrap().start_year(), 2027);
+        assert!(on(2008, 8, 1).is_err());
+    }
+
+    #[test]
+    fn counts_back_no_further_than_the_earliest_season() {
+        let season = Season::new(2026).unwrap();
+        assert_eq!(season.back(5).unwrap().start_year(), 2021);
+        assert_eq!(season.back(0), Some(season));
+        assert_eq!(Season::new(2010).unwrap().back(3), None);
+    }
 
     #[test]
     fn parses_every_supported_spelling() {

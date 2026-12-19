@@ -14,6 +14,7 @@
 //! Reads return the domain's [`SeasonSnapshot`], so the analytics in `iceplot-core`
 //! work unchanged whether a chart covers a full season or a span of dates.
 
+mod backfill;
 mod cells;
 mod columns;
 mod error;
@@ -30,6 +31,7 @@ use deadpool_postgres::{Manager, ManagerConfig, Pool, RecyclingMethod, Runtime};
 use iceplot_core::{DateRange, GameType, Season, Situation};
 use tokio_postgres::NoTls;
 
+pub use backfill::{BackfillJob, JobStatus};
 pub use error::DbError;
 pub use iceplot_core::SeasonSnapshot;
 pub use migrate::{MIGRATIONS, Migration, fingerprint};

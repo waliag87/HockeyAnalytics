@@ -15,6 +15,7 @@
 pub mod analytics;
 pub mod error;
 pub mod game;
+pub mod game_logs;
 pub mod metrics;
 pub mod player;
 pub mod query;

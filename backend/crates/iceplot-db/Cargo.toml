@@ -12,7 +12,7 @@ iceplot-core.workspace = true
 chrono.workspace = true
 deadpool-postgres = "0.15.0"
 sha2.workspace = true
-futures-util = { version = "0.3.34", default-features = false, features = ["std"] }
+futures-util.workspace = true
 thiserror.workspace = true
 tokio.workspace = true
 tokio-postgres = { version = "0.7.19", features = ["with-chrono-0_4"] }

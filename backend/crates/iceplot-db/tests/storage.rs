@@ -10,7 +10,9 @@ use iceplot_core::{
     TeamStats,
 };
 use iceplot_db::testing::TestDb;
-use iceplot_db::{Db, DbError, Decision, Game, GameLogs, Grain, SkaterGame, SnapshotKey, TeamGame};
+use iceplot_db::{
+    Db, DbError, Decision, Game, GameLogs, Grain, JobStatus, SkaterGame, SnapshotKey, TeamGame,
+};
 use pretty_assertions::assert_eq;
 
 const MONEYPUCK: (&str, &str) = ("MoneyPuck.com", "https://moneypuck.com/data.htm");
@@ -777,4 +779,81 @@ async fn real_snapshots_round_trip() {
         let read = read(&test.db, &key("moneypuck", written.season.start_year())).await;
         assert_eq!(normalize(read), normalize(written), "{}", path.display());
     }
+}
+
+#[tokio::test]
+async fn backfill_jobs_survive_a_run_that_stops_part_way() {
+    let test = TestDb::new().await;
+    let db = &test.db;
+    let s = |y| Season::new(y).unwrap();
+    db.plan_backfill("nst", &[s(2022), s(2023), s(2024)], false)
+        .await
+        .unwrap();
+    assert_eq!(
+        db.backfill_todo("nst", &[s(2022), s(2023), s(2024)])
+            .await
+            .unwrap(),
+        [s(2024), s(2023), s(2022)]
+    );
+    // A run loads 2024, fails 2023, and dies while loading 2022.
+    db.start_backfill_job("nst", s(2024)).await.unwrap();
+    db.finish_backfill_job("nst", s(2024), 1234).await.unwrap();
+    db.start_backfill_job("nst", s(2023)).await.unwrap();
+    db.fail_backfill_job("nst", s(2023), "HTTP 503")
+        .await
+        .unwrap();
+    db.start_backfill_job("nst", s(2022)).await.unwrap();
+
+    let jobs = db.backfill_jobs().await.unwrap();
+    let state: Vec<_> = jobs
+        .iter()
+        .map(|j| {
+            (
+                j.season.start_year(),
+                j.status,
+                j.rows_written,
+                j.error.as_deref(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        state,
+        [
+            (2024, JobStatus::Done, Some(1234), None),
+            (2023, JobStatus::Failed, None, Some("HTTP 503")),
+            (2022, JobStatus::Running, None, None),
+        ]
+    );
+    // The next run retries the failure and the season that never finished.
+    assert_eq!(
+        db.backfill_todo("nst", &[s(2022), s(2023), s(2024)])
+            .await
+            .unwrap(),
+        [s(2023), s(2022)]
+    );
+    // Only the seasons asked about count, and planning again changes nothing done.
+    assert_eq!(db.backfill_todo("nst", &[s(2024)]).await.unwrap(), []);
+    db.plan_backfill("nst", &[s(2024)], false).await.unwrap();
+    assert_eq!(db.backfill_jobs().await.unwrap()[0].status, JobStatus::Done);
+    // A source's jobs are its own.
+    assert_eq!(db.backfill_todo("moneypuck", &[s(2024)]).await.unwrap(), []);
+}
+
+#[tokio::test]
+async fn backfill_refuses_jobs_that_were_never_planned() {
+    let test = TestDb::new().await;
+    let season = Season::new(2024).unwrap();
+    let err = test
+        .db
+        .start_backfill_job("moneypuck", season)
+        .await
+        .unwrap_err();
+    assert!(err.to_string().contains("plan it first"), "{err}");
+    // Unknown sources are refused by the database itself.
+    assert!(
+        test.db
+            .plan_backfill("espn", &[season], false)
+            .await
+            .is_err()
+    );
 }

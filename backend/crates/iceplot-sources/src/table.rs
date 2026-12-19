@@ -57,6 +57,36 @@ impl Table {
         Ok(Self::new(headers, rows))
     }
 
+    /// Like [`Table::from_csv`], keeping only rows whose `column` passes `keep`.
+    /// Rows are filtered as they are read, so a large file never sits in memory whole.
+    pub fn from_csv_where(
+        text: &str,
+        column: &str,
+        keep: impl Fn(&str) -> bool,
+    ) -> Result<Self, TableError> {
+        let mut reader = csv::ReaderBuilder::new()
+            .flexible(false)
+            .from_reader(text.as_bytes());
+        let headers: Vec<String> = reader
+            .headers()
+            .map_err(|e| TableError::Csv(e.to_string()))?
+            .iter()
+            .map(str::to_owned)
+            .collect();
+        let index = headers
+            .iter()
+            .position(|h| h.trim() == column)
+            .ok_or_else(|| TableError::MissingColumn(column.to_owned()))?;
+        let mut rows = Vec::new();
+        for record in reader.records() {
+            let record = record.map_err(|e| TableError::Csv(e.to_string()))?;
+            if keep(record.get(index).unwrap_or_default().trim()) {
+                rows.push(record.iter().map(str::to_owned).collect());
+            }
+        }
+        Ok(Self::new(headers, rows))
+    }
+
     pub fn headers(&self) -> &[String] {
         &self.headers
     }

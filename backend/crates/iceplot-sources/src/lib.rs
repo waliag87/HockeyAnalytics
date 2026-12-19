@@ -16,10 +16,12 @@
 
 pub mod error;
 pub mod fetch;
+pub mod games;
 pub mod moneypuck;
 pub mod nhl;
 pub mod nst;
 pub mod pipeline;
+pub mod robots;
 pub mod saved;
 pub mod table;
 

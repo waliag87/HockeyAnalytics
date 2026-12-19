@@ -1,0 +1,188 @@
+{
+ "previousSeason": 20232024,
+ "currentSeason": 20242025,
+ "clubTimezone": "America/Edmonton",
+ "games": [
+  {
+   "id": 2024010008,
+   "season": 20242025,
+   "gameType": 1,
+   "gameDate": "2024-09-22",
+   "gameState": "FINAL",
+   "awayTeam": {
+    "id": 52,
+    "commonName": {
+     "default": "Jets"
+    },
+    "abbrev": "WPG",
+    "score": 2
+   },
+   "homeTeam": {
+    "id": 22,
+    "commonName": {
+     "default": "Oilers"
+    },
+    "abbrev": "EDM",
+    "score": 3
+   },
+   "periodDescriptor": {
+    "number": 4,
+    "periodType": "OT",
+    "maxRegulationPeriods": 3
+   },
+   "gameOutcome": {
+    "lastPeriodType": "OT"
+   }
+  },
+  {
+   "id": 2024020008,
+   "season": 20242025,
+   "gameType": 2,
+   "gameDate": "2024-10-09",
+   "gameState": "OFF",
+   "awayTeam": {
+    "id": 52,
+    "commonName": {
+     "default": "Jets"
+    },
+    "abbrev": "WPG",
+    "score": 6
+   },
+   "homeTeam": {
+    "id": 22,
+    "commonName": {
+     "default": "Oilers"
+    },
+    "abbrev": "EDM",
+    "score": 0
+   },
+   "periodDescriptor": {
+    "number": 3,
+    "periodType": "REG",
+    "maxRegulationPeriods": 3
+   },
+   "gameOutcome": {
+    "lastPeriodType": "REG"
+   }
+  },
+  {
+   "id": 2024020056,
+   "season": 20242025,
+   "gameType": 2,
+   "gameDate": "2024-10-15",
+   "gameState": "OFF",
+   "awayTeam": {
+    "id": 4,
+    "commonName": {
+     "default": "Flyers"
+    },
+    "abbrev": "PHI",
+    "score": 3
+   },
+   "homeTeam": {
+    "id": 22,
+    "commonName": {
+     "default": "Oilers"
+    },
+    "abbrev": "EDM",
+    "score": 4
+   },
+   "periodDescriptor": {
+    "number": 4,
+    "periodType": "OT",
+    "maxRegulationPeriods": 3
+   },
+   "gameOutcome": {
+    "lastPeriodType": "OT"
+   }
+  },
+  {
+   "id": 2024020819,
+   "season": 20242025,
+   "gameType": 2,
+   "gameDate": "2025-01-30",
+   "gameState": "OFF",
+   "awayTeam": {
+    "id": 17,
+    "commonName": {
+     "default": "Red Wings"
+    },
+    "abbrev": "DET",
+    "score": 3
+   },
+   "homeTeam": {
+    "id": 22,
+    "commonName": {
+     "default": "Oilers"
+    },
+    "abbrev": "EDM",
+    "score": 2
+   },
+   "periodDescriptor": {
+    "number": 5,
+    "periodType": "SO",
+    "maxRegulationPeriods": 3
+   },
+   "gameOutcome": {
+    "lastPeriodType": "SO"
+   }
+  },
+  {
+   "id": 2024030181,
+   "season": 20242025,
+   "gameType": 3,
+   "gameDate": "2025-04-21",
+   "gameState": "OFF",
+   "awayTeam": {
+    "id": 22,
+    "commonName": {
+     "default": "Oilers"
+    },
+    "abbrev": "EDM",
+    "score": 5
+   },
+   "homeTeam": {
+    "id": 26,
+    "commonName": {
+     "default": "Kings"
+    },
+    "abbrev": "LAK",
+    "score": 6
+   },
+   "periodDescriptor": {
+    "number": 3,
+    "periodType": "REG",
+    "maxRegulationPeriods": 3
+   },
+   "gameOutcome": {
+    "lastPeriodType": "REG"
+   }
+  },
+  {
+   "id": 2024029999,
+   "season": 20242025,
+   "gameType": 2,
+   "gameDate": "2024-10-09",
+   "gameState": "FUT",
+   "awayTeam": {
+    "id": 52,
+    "commonName": {
+     "default": "Jets"
+    },
+    "abbrev": "WPG"
+   },
+   "homeTeam": {
+    "id": 22,
+    "commonName": {
+     "default": "Oilers"
+    },
+    "abbrev": "EDM"
+   },
+   "periodDescriptor": {
+    "number": 3,
+    "periodType": "REG",
+    "maxRegulationPeriods": 3
+   }
+  }
+ ]
+}

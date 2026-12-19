@@ -1,8 +1,10 @@
 //! The NHL's public web API (`api-web.nhle.com`): team names, divisions and standings.
 
 use chrono::NaiveDate;
+use iceplot_core::game_logs::Decision;
 use iceplot_core::{
-    PlayerId, Season, SourceAttribution, Standings, TeamCode, TeamInfo, snapshot::TeamSeason,
+    GameType, PlayerId, Season, SourceAttribution, Standings, TeamCode, TeamInfo,
+    snapshot::TeamSeason,
 };
 use serde::Deserialize;
 use url::Url;
@@ -146,6 +148,95 @@ pub fn parse_standings(json: &str) -> Result<Vec<TeamSeason>, SourceError> {
         .collect()
 }
 
+/// One club's games in a season: preseason, regular season and playoffs.
+pub fn club_schedule_url(team: TeamCode, season: Season) -> Url {
+    url(&format!("club-schedule-season/{team}/{}", season.nhl_id()))
+}
+
+/// A game on the schedule, with its result once final.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ScheduledGame {
+    pub id: u32,
+    pub game_type: GameType,
+    pub date: NaiveDate,
+    pub home: TeamCode,
+    pub away: TeamCode,
+    /// Home and away goals, shootout winner included, once the game is final.
+    pub score: Option<(u16, u16)>,
+    pub decided_in: Option<Decision>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ScheduleResponse {
+    games: Vec<ScheduleGame>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ScheduleGame {
+    id: u32,
+    game_type: u8,
+    game_date: NaiveDate,
+    game_state: String,
+    home_team: ScheduleTeam,
+    away_team: ScheduleTeam,
+    game_outcome: Option<GameOutcome>,
+}
+
+#[derive(Deserialize)]
+struct ScheduleTeam {
+    abbrev: String,
+    score: Option<u16>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct GameOutcome {
+    last_period_type: String,
+}
+
+/// Regular-season and playoff games from a club schedule; preseason games are left
+/// out. Results are kept only for games the NHL marks final.
+pub fn parse_club_schedule(json: &str) -> Result<Vec<ScheduledGame>, SourceError> {
+    let parsed: ScheduleResponse = serde_json::from_str(json)
+        .map_err(|e| SourceError::format(NAME, format!("club-schedule-season: {e}")))?;
+    let team = |abbrev: &str| {
+        TeamCode::parse(abbrev).map_err(|e| SourceError::format(NAME, e.to_string()))
+    };
+    let mut games = Vec::with_capacity(parsed.games.len());
+    for game in parsed.games {
+        let game_type = match game.game_type {
+            2 => GameType::Regular,
+            3 => GameType::Playoffs,
+            _ => continue,
+        };
+        let is_final = matches!(game.game_state.as_str(), "OFF" | "FINAL");
+        let score = match (is_final, game.home_team.score, game.away_team.score) {
+            (true, Some(home), Some(away)) => Some((home, away)),
+            _ => None,
+        };
+        let decided_in = game.game_outcome.filter(|_| is_final).and_then(|o| {
+            match o.last_period_type.as_str() {
+                "REG" => Some(Decision::Regulation),
+                "OT" => Some(Decision::Overtime),
+                "SO" => Some(Decision::Shootout),
+                _ => None,
+            }
+        });
+        games.push(ScheduledGame {
+            id: game.id,
+            game_type,
+            date: game.game_date,
+            home: team(&game.home_team.abbrev)?,
+            away: team(&game.away_team.abbrev)?,
+            score,
+            decided_in,
+        });
+    }
+    Ok(games)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -210,5 +301,52 @@ mod tests {
             seasons_url().as_str(),
             "https://api-web.nhle.com/v1/standings-season"
         );
+    }
+
+    const SCHEDULE: &str = include_str!("../tests/fixtures/nhl_club_schedule_EDM_20242025.json");
+
+    #[test]
+    fn reads_results_and_how_games_ended_from_a_club_schedule() {
+        let edm = TeamCode::parse("EDM").unwrap();
+        assert_eq!(
+            club_schedule_url(edm, Season::new(2024).unwrap()).as_str(),
+            "https://api-web.nhle.com/v1/club-schedule-season/EDM/20242025"
+        );
+        let games = parse_club_schedule(SCHEDULE).unwrap();
+        // The preseason game is left out.
+        let ids: Vec<u32> = games.iter().map(|g| g.id).collect();
+        assert_eq!(
+            ids,
+            [
+                2_024_020_008,
+                2_024_020_056,
+                2_024_020_819,
+                2_024_030_181,
+                2_024_029_999
+            ]
+        );
+        let first = &games[0];
+        assert_eq!(first.game_type, GameType::Regular);
+        assert_eq!(first.date, NaiveDate::from_ymd_opt(2024, 10, 9).unwrap());
+        assert_eq!((first.home, first.away.as_str()), (edm, "WPG"));
+        assert_eq!(
+            (first.score, first.decided_in),
+            (Some((0, 6)), Some(Decision::Regulation))
+        );
+        assert_eq!(games[1].decided_in, Some(Decision::Overtime));
+        assert_eq!(
+            (games[2].score, games[2].decided_in),
+            (Some((2, 3)), Some(Decision::Shootout))
+        );
+        assert_eq!(games[3].game_type, GameType::Playoffs);
+        assert_eq!(games[3].home.as_str(), "LAK");
+        // A game not yet played has no result.
+        assert_eq!((games[4].score, games[4].decided_in), (None, None));
+    }
+
+    #[test]
+    fn reports_a_malformed_schedule() {
+        let err = parse_club_schedule("{\"games\": 3}").unwrap_err();
+        assert!(err.to_string().contains("club-schedule-season"), "{err}");
     }
 }
